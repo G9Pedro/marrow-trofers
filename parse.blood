@@ -1,0 +1,228 @@
+namespace trofers
+
+// A small JSON reader for the data pack files: every field of a trophy is optional.
+
+/// Most nodes of a JSON file.
+pub const MAX_NODES: u64 = 40000u64
+/// Deepest nesting of a JSON file.
+pub const MAX_DEPTH: u32 = 16u32
+
+pub const NODE_TEXT: u8 = 0u8
+pub const NODE_ARRAY: u8 = 1u8
+pub const NODE_OBJECT: u8 = 2u8
+/// A value without quotes: a number, `true` or `false`.
+pub const NODE_BARE: u8 = 3u8
+
+pub struct Node {
+    pub kind: u8
+    /// Name inside an object.
+    pub key: str
+    /// The value of a text node: a string, or a bare word such as a number.
+    pub text: str
+    pub line: u32
+    /// Index of the first child, or 0.
+    pub first: u64
+    /// Index of the next child of the same parent, or 0.
+    pub next: u64
+}
+
+pub struct Doc {
+    /// Node 0 is the top value.
+    pub nodes: Vec<Node>
+    pub error: str
+    priv pos: u64
+    priv line: u32
+}
+
+/// Parses a whole file. `error` is empty when it could be read.
+pub fn parse_json(src: str) -> Doc {
+    let d: Doc = Doc { nodes: Vec.new<Node>(), error: "", pos: 0u64, line: 1u32 }
+    skip(mut d, src)
+    // A file of comments only holds no rules.
+    if d.pos >= src.len() {
+        return d
+    }
+    let _: u64 = value(mut d, src, 0u32, "")
+    skip(mut d, src)
+    if d.error.is_empty() && d.pos < src.len() {
+        fail_at(mut d, "text after the end")
+    }
+    d
+}
+
+priv fn fail_at(mut d: Doc, what: str) {
+    if d.error.is_empty() {
+        let line: u32 = d.line
+        d.error = "line $line: $what"
+    }
+}
+
+priv fn peek(d: Doc, src: str) -> u8 {
+    if d.pos < src.len() { src.byte(d.pos) } else { 0u8 }
+}
+
+priv fn skip(mut d: Doc, src: str) {
+    while d.pos < src.len() {
+        let c: u8 = src.byte(d.pos)
+        let after: u8 = if d.pos + 1u64 < src.len() { src.byte(d.pos + 1u64) } else { 0u8 }
+        if c == '\n' {
+            d.line += 1u32
+            d.pos += 1u64
+        } else if c == ' ' || c == '\t' || c == '\r' || c >= 0x80u8 {
+            // Also the bytes of a byte order mark.
+            d.pos += 1u64
+        } else if c == '#' || (c == '/' && after == '/') {
+            while d.pos < src.len() && src.byte(d.pos) != '\n' {
+                d.pos += 1u64
+            }
+        } else if c == '/' && after == '*' {
+            d.pos += 2u64
+            while d.pos < src.len() && !(src.byte(d.pos) == '*' && d.pos + 1u64 < src.len() && src.byte(d.pos + 1u64) == '/') {
+                if src.byte(d.pos) == '\n' {
+                    d.line += 1u32
+                }
+                d.pos += 1u64
+            }
+            if d.pos >= src.len() {
+                fail_at(mut d, "comment without an end")
+                return
+            }
+            d.pos += 2u64
+        } else {
+            return
+        }
+    }
+}
+
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '+' || c == '.' || c == '$'
+}
+
+/// A quoted string or a bare word.
+priv fn text(mut d: Doc, src: str) -> str {
+    let quote: u8 = peek(d, src)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if quote == '"' || quote == '\'' {
+        d.pos += 1u64
+        while d.pos < src.len() && src.byte(d.pos) != quote && src.byte(d.pos) != '\n' {
+            if src.byte(d.pos) == '\\' && d.pos + 1u64 < src.len() {
+                d.pos += 1u64
+                let e: u8 = src.byte(d.pos)
+                if e == 'u' && d.pos + 4u64 < src.len() {
+                    push_utf8(mut out, hex4(src, d.pos + 1u64))
+                    d.pos += 5u64
+                    continue
+                }
+                out.push_byte(if e == 'n' { '\n' } else if e == 't' { '\t' } else { e })
+                d.pos += 1u64
+                continue
+            }
+            out.push_byte(src.byte(d.pos))
+            d.pos += 1u64
+        }
+        if peek(d, src) != quote {
+            fail_at(mut d, "string without an end")
+        }
+        d.pos += 1u64
+    } else {
+        while d.pos < src.len() && is_word(src.byte(d.pos)) {
+            out.push_byte(src.byte(d.pos))
+            d.pos += 1u64
+        }
+        if out.is_empty() {
+            fail_at(mut d, "a value was expected")
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+/// Reads one value and its children, and returns its node.
+priv fn value(mut d: Doc, src: str, depth: u32, key: str) -> u64 {
+    skip(mut d, src)
+    let at: u64 = d.nodes.len()
+    if depth > MAX_DEPTH || at >= MAX_NODES {
+        fail_at(mut d, "too deep or too long")
+        return 0u64
+    }
+    let open: u8 = peek(d, src)
+    let kind: u8 = if open == '{' { NODE_OBJECT } else if open == '[' { NODE_ARRAY } else { NODE_TEXT }
+    d.nodes.push(Node { kind, key: key.clone(), text: "", line: d.line, first: 0u64, next: 0u64 })
+    if kind == NODE_TEXT {
+        if open != '"' && open != '\'' {
+            d.nodes[at].kind = NODE_BARE
+        }
+        let t: str = text(mut d, src)
+        d.nodes[at].text = move t
+        return at
+    }
+    let close: u8 = if kind == NODE_OBJECT { '}' } else { ']' }
+    d.pos += 1u64
+    let last: u64 = 0u64
+    while d.error.is_empty() {
+        skip(mut d, src)
+        let c: u8 = peek(d, src)
+        if c == close {
+            d.pos += 1u64
+            break
+        }
+        if c == ',' || c == ';' {
+            d.pos += 1u64
+            continue
+        }
+        if d.pos >= src.len() {
+            fail_at(mut d, "the file ends too early")
+            break
+        }
+        let name: str = ""
+        if kind == NODE_OBJECT {
+            name = text(mut d, src)
+            skip(mut d, src)
+            let sep: u8 = peek(d, src)
+            if sep != ':' && sep != '=' {
+                fail_at(mut d, "':' was expected")
+                break
+            }
+            d.pos += 1u64
+            if peek(d, src) == '>' {
+                d.pos += 1u64
+            }
+        }
+        let child: u64 = value(mut d, src, depth + 1u32, name)
+        if child == 0u64 {
+            break
+        }
+        if last == 0u64 {
+            d.nodes[at].first = child
+        } else {
+            d.nodes[last].next = child
+        }
+        last = child
+    }
+    at
+}
+
+priv fn hex4(src: str, at: u64) -> u32 {
+    let v: u32 = 0u32
+    for i in at..at + 4u64 {
+        let c: u8 = src.byte(i)
+        let digit: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10u8 } else if c >= 'A' && c <= 'F' { c - 'A' + 10u8 } else { 0u8 }
+        v = v * 16u32 + digit.to_u32()
+    }
+    v
+}
+
+// One code unit of the basic plane; half of a surrogate pair becomes a question mark.
+priv fn push_utf8(mut out: std.bytes.Bytes, c: u32) {
+    if c >= 0xD800u32 && c <= 0xDFFFu32 {
+        out.push_byte('?')
+    } else if c < 0x80u32 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800u32 {
+        out.push_byte((0xC0u32 | (c >> 6u32)).to_u8())
+        out.push_byte((0x80u32 | (c & 63u32)).to_u8())
+    } else {
+        out.push_byte((0xE0u32 | (c >> 12u32)).to_u8())
+        out.push_byte((0x80u32 | ((c >> 6u32) & 63u32)).to_u8())
+        out.push_byte((0x80u32 | (c & 63u32)).to_u8())
+    }
+}

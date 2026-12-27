@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#669530",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.frog.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:frog",
+    "tag": {
+      "variant": "minecraft:cold"
+    }
+  },
+  "name": {
+    "color": "#669530",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.frog"
+      }
+    ]
+  }
+}

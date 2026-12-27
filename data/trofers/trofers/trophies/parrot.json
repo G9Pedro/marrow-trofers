@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#E60000",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.parrot.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:parrot",
+    "tag": {
+      "Variant": 0
+    }
+  },
+  "name": {
+    "color": "#E60000",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.parrot"
+      }
+    ]
+  }
+}

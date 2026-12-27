@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#70955C",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.zombie.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:zombie"
+  },
+  "name": {
+    "color": "#70955C",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.zombie"
+      }
+    ]
+  }
+}

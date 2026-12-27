@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#D5957B",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.hoglin.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:hoglin",
+    "tag": {
+      "IsImmuneToZombification": 1
+    }
+  },
+  "name": {
+    "color": "#D5957B",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.hoglin"
+      }
+    ]
+  }
+}

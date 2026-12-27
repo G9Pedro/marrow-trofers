@@ -1,0 +1,44 @@
+{
+  "colors": {
+    "accent": "#E37C21",
+    "base": "#606060"
+  },
+  "display": {
+    "offset": [
+      0.75,
+      0,
+      0.5
+    ],
+    "rotation": [
+      0,
+      -90,
+      0
+    ],
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "cooldown": 9600,
+      "loot_table": "trofers:trophies/fox"
+    },
+    "sound": {
+      "id": "minecraft:entity.fox.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:fox",
+    "tag": {
+      "Sleeping": 1,
+      "Type": "red"
+    }
+  },
+  "name": {
+    "color": "#E37C21",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.fox"
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "colors": {
+    "accent": "#B0C4D8",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "mob_effect": {
+        "duration": 400,
+        "id": "minecraft:dolphins_grace"
+      }
+    },
+    "sound": {
+      "id": "minecraft:entity.dolphin.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:dolphin"
+  },
+  "name": {
+    "color": "#B0C4D8",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.dolphin"
+      }
+    ]
+  }
+}

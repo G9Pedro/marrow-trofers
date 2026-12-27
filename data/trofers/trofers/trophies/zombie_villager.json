@@ -1,0 +1,33 @@
+{
+  "colors": {
+    "accent": "#76A045",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.zombie_villager.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:zombie_villager",
+    "tag": {
+      "VillagerData": {
+        "type": "minecraft:plains",
+        "level": 1,
+        "profession": "minecraft:weaponsmith"
+      }
+    }
+  },
+  "name": {
+    "color": "#76A045",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.zombie_villager"
+      }
+    ]
+  }
+}

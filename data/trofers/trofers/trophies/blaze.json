@@ -1,0 +1,30 @@
+{
+  "colors": {
+    "accent": "#EDE746",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "cooldown": 19200,
+      "loot_table": "trofers:trophies/blaze"
+    },
+    "sound": {
+      "id": "minecraft:entity.blaze.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:blaze"
+  },
+  "name": {
+    "color": "#EDE746",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.blaze"
+      }
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "colors": {
+    "accent": "#E3970B",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "mob_effect": {
+        "duration": 100,
+        "id": "minecraft:poison"
+      }
+    },
+    "sound": {
+      "id": "minecraft:entity.puffer_fish.blow_up"
+    }
+  },
+  "entity": {
+    "id": "minecraft:pufferfish",
+    "tag": {
+      "PuffState": 2
+    }
+  },
+  "name": {
+    "color": "#E3970B",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.pufferfish"
+      }
+    ]
+  }
+}

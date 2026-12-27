@@ -1,0 +1,120 @@
+namespace trofers
+
+// The six trophy bases, the options, and what the server and the client both know.
+
+/// Namespace of the content, which is upstream's mod id.
+pub const NS: str = "trofers"
+
+/// Screen id of the list a creative player picks a trophy from.
+pub const SCREEN_PICK: u16 = 0x7201u16
+
+/// Messages to the client.
+pub const PKT_PLACED: u8 = 1u8
+pub const PKT_LIST: u8 = 2u8
+
+/// Most trophies told to one client.
+pub const MAX_SHOWN: u64 = 1024u64
+/// Trophies in one message.
+pub const PER_PACKET: u64 = 100u64
+/// Largest message in either direction.
+pub const PACKET_BYTES: u64 = 30000u64
+
+/// Animations.
+pub const ANIM_FIXED: u8 = 0u8
+pub const ANIM_SPINNING: u8 = 1u8
+pub const ANIM_TUMBLING: u8 = 2u8
+
+/// What a trophy shows.
+pub const SHOW_NOTHING: u8 = 0u8
+pub const SHOW_ENTITY: u8 = 1u8
+pub const SHOW_ITEM: u8 = 2u8
+
+/// The message channel.
+pub fn channel() -> u64 { content.id_hash_full("trofers:main") }
+
+/// Path of each trophy base.
+pub fn base_path(i: u64) -> str {
+    let paths: [str; 6] = ["small_pillar", "medium_pillar", "large_pillar", "small_plate", "medium_plate", "large_plate"]
+    paths[i].clone()
+}
+
+/// Height of a base in pixels, where what it shows stands. Plates are two pixels high.
+pub fn base_height(i: u64) -> u8 {
+    let heights: [u8; 6] = [6u8, 7u8, 8u8, 2u8, 2u8, 2u8]
+    heights[i]
+}
+
+/// The base a block or item hash belongs to.
+@budget(max_heap_allocs: 0)
+pub fn base_of(hash: u64) -> Option<u64> {
+    let ids: [u64; 6] = [
+        content.id_hash("trofers", "small_pillar"), content.id_hash("trofers", "medium_pillar"),
+        content.id_hash("trofers", "large_pillar"), content.id_hash("trofers", "small_plate"),
+        content.id_hash("trofers", "medium_plate"), content.id_hash("trofers", "large_plate"),
+    ]
+    for i in 0u64..6u64 {
+        if ids[i] == hash { return .Some(i) }
+    }
+    .None
+}
+
+priv fn pixels(a: i16, y0: i16, y1: i16) -> content.QuarterBox {
+    content.QuarterBox.from_pixels(a, y0, a, 16i16 - a, y1, 16i16 - a)
+}
+
+/// Registers the trophy bases, their items and their creative tab.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    let tab: content.CreativeTabDef = content.CreativeTabDef {
+        id_hash: 0u64, name_off: 0u32, name_len: 0u32, title_off: 0u32, title_len: 0u32,
+        icon_item_id: content.CREATIVE_TAB_ICON_NONE, sort_order: 0u16, flags: 0u16
+    }
+    pack.add_creative_tab(NS, "main", "trofers.creative_tab", tab)
+    let def: content.BlockDef = content.BlockDef {
+        id_hash: 0u64, name_off: 0u32, name_len: 0u32, hardness: 1.5f32, blast_res: 1.5f32, light_level: 0u8,
+        min_tool_tier: 0u8, tool_kind_mask: content.TOOL_PICKAXE, render_layer: content.RENDER_CUTOUT,
+        flags: content.BLK_WATERLOGGABLE | content.BLK_SUB_BOX_SHAPE,
+        state_bits: content.STATE_FACING | content.STATE_WATERLOGGED, model_id: 0u32, loot_table_id: 0u32,
+        map_color: 0xFFFFFFFFu32
+    }
+    for i in 0u64..6u64 {
+        let path: str = base_path(i)
+        pack.add_block_spec(NS, path, def.sound(content.BlockSound.Stone))
+        pack.set_block_tint_layer(NS, path, 0u8, content.BLOCK_TINT_CONSTANT, 0xFFFF_FFFFu32)
+        pack.set_block_tint_layer(NS, path, 1u8, content.BLOCK_TINT_CONSTANT, 0xFFFF_FFFFu32)
+        // Pillars: foot, shaft and top. Plates: one slab two pixels high.
+        let size: i16 = 6i16 + (i % 3u64).to_i16()
+        let edge: i16 = 8i16 - (size - 2i16)
+        let boxes: Vec<content.QuarterBox> = Vec.new<content.QuarterBox>()
+        if i < 3u64 {
+            boxes.push(pixels(edge, 0i16, 2i16))
+            boxes.push(pixels(edge + 1i16, 2i16, size - 2i16))
+            boxes.push(pixels(edge, size - 2i16, size))
+        } else {
+            boxes.push(pixels(edge, 0i16, 2i16))
+        }
+        let _: bool = pack.set_block_shape_msh2(NS, path, content.MSH2_STATE_DEFAULT, boxes.view_of())
+        let item: content.ItemDef = content.ItemDef {
+            id_hash: 0u64, name_off: 0u32, name_len: 0u32, max_stack: 64u16, durability: 0u32,
+            rarity: content.RARITY_COMMON, category: content.ITEM_BLOCK_ITEM, attack_dmg: 0.0f32,
+            attack_speed: 0.0f32, mining_speed: 1.0f32, harvest_tier: 0u8, enchantability: 0u16,
+            armor_slot: content.ARMOR_NONE, armor_pts: 0.0f32, toughness: 0.0f32, knockback_res: 0.0f32,
+            energy_cap: 0u64, nutrition: 0u16, saturation: 0.0f32, flags: content.ITEM_FIREPROOF, block_id: 0u32,
+            model_id: 0u32, tab_id: 0u32
+        }
+        pack.add_item_in_tab(NS, path, item, NS, "main")
+    }
+}
+
+/// Upstream's options.
+pub fn config_schema() -> content.CfgSchema {
+    let s: content.CfgSchema = content.CfgSchema.for_mod("trofers")
+    content.CfgSchema.add(mut s, content.CfgField.server(content.CfgField.float("trophy_chance", 0.0f64, 1.0f64, 0.001f64)))
+    content.CfgSchema.add(mut s, content.CfgField.server(content.CfgField.flag("enable_advancement_drops", true)))
+    content.CfgSchema.add(mut s, content.CfgField.server(content.CfgField.flag("enable_trophy_loot", true)))
+    content.CfgSchema.add(mut s, content.CfgField.server(content.CfgField.flag("enable_trophy_effects", true)))
+    let keys: [str; 4] = ["trophyChance", "enableAdvancementDrops", "enableTrophyLoot", "enableTrophyEffects"]
+    for i in 0u64..s.fields.len() {
+        s.fields[i].label = "text.autoconfig.trofers.option.general.${keys[i]}"
+    }
+    s
+}

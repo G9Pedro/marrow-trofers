@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#6A9087",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.guardian.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:guardian"
+  },
+  "name": {
+    "color": "#6A9087",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.guardian"
+      }
+    ]
+  }
+}

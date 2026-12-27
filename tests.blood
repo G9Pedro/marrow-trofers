@@ -1,0 +1,556 @@
+namespace trofers
+
+priv const PLAYER: u32 = 1u32
+priv const PILLAR_STATE: u32 = 101u32
+priv const Y: i32 = 64i32
+
+// Upstream's allay trophy, shortened by nothing that matters here.
+priv const ALLAY: str = "{\"colors\":{\"accent\":\"#68FFFF\",\"base\":\"#606060\"},\"display\":{\"scale\":0.25},\"effects\":{\"rewards\":{\"cooldown\":9600,\"loot_table\":\"trofers:trophies/allay\"},\"sound\":{\"id\":\"minecraft:entity.allay.item_given\"}},\"entity\":{\"id\":\"minecraft:allay\"},\"name\":{\"color\":\"#68FFFF\",\"translate\":\"trophy.trofers.composed\",\"with\":[{\"translate\":\"entity.minecraft.allay\"}]}}"
+priv const DROPS: str = "{\"conditions\":[{\"condition\":\"minecraft:killed_by_player\"},{\"condition\":\"trofers:random_trophy_chance\"}],\"trophies\":{\"minecraft:allay\":\"trofers:allay\"},\"trophy_base\":\"trofers:small_plate\"}"
+
+priv fn hash(id: str) -> u64 { content.id_hash_full(id) }
+
+priv fn data(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, path: str, body: str) {
+    marrow.sim_push_data_resource(s, marrow.DATA_DOMAIN_SERVER, path, std.bytes.of_str(body))
+}
+
+priv fn world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let s = marrow.sim_new()
+    let _ = marrow.sim_add_player(s, PLAYER, 0i32, marrow.Vec3d { x: 2.5f64, y: 64.0f64, z: 0.5f64 })
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(s, 0u32, "minecraft:air", false, 0u32, 0.0f32, none)
+    marrow.sim_register_block_state(s, PILLAR_STATE, "trofers:small_pillar[facing=east]", true, 0u32, 1.5f32, none)
+    marrow.sim_set_block_state_prop(s, PILLAR_STATE, "facing", .Some("east"))
+    marrow.sim_set_chunk_loaded(s, 0i32, 0i32, 0i32, true)
+    data(s, "trofers:trofers/trophies/allay.json", ALLAY)
+    data(s, "trofers:trofers/entity_drops/vanilla_trophies.json", DROPS)
+    let drops: [marrow.LootStack; 1] = [marrow.LootStack { item_hash: hash("minecraft:cookie"), count: 1u32, meta_id: 0u32 }]
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        let stacks: Vec<marrow.LootStack> = Vec.new<marrow.LootStack>()
+        stacks.push(drops[0u64])
+        let _ = st.world_ops.industry.loot_tables.insert(hash("trofers:trophies/allay"), move stacks)
+    })
+    provide { marrow.SimHost(s) } {
+        on_init()
+        on_world_load()
+    }
+    s
+}
+
+priv fn close(move s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    provide { marrow.SimHost(s) } { on_shutdown() }
+    marrow.sim_close(move s)
+}
+
+// Changes the server state as the options would.
+priv fn set_options(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, chance: f64, loot: bool) {
+    provide { marrow.SimHost(s) } {
+        if marrow.state_claim_server<std.Box<Server>>(server_new) is .Some(found) {
+            let lease: marrow.StateLease<std.Box<Server>> = move found
+            let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+            v[0u64].options_stale = false
+            v[0u64].chance = chance
+            v[0u64].loot = loot
+            marrow.state_release<std.Box<Server>>(move lease)
+        }
+    }
+}
+
+priv fn placed(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new<u32>()
+    provide { marrow.SimHost(s) } {
+        if marrow.state_claim_server<std.Box<Server>>(server_new) is .Some(found) {
+            let lease: marrow.StateLease<std.Box<Server>> = move found
+            let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+            for i in 0u64..v[0u64].placed.len() { out.push(v[0u64].placed[i].cool) }
+            marrow.state_release<std.Box<Server>>(move lease)
+        }
+    }
+    move out
+}
+
+// One death of an allay, as the game rolls its loot. Returns the trophy stacks.
+priv fn kill(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mob: u64, by_player: bool, kind: str) -> u32 {
+    let info: marrow.LootContextInfo = marrow.loot_context_info_empty()
+    info.entity_type_hash = hash(kind)
+    info.table_hash = hash("minecraft:entities/allay")
+    info.flags = marrow.LOOT_FLAG_HAS_ENTITY | if by_player { marrow.LOOT_FLAG_KILLER_IS_PLAYER } else { 0u32 }
+    let killer: ai.EntityId = if by_player { ai.EntityId { bits: PLAYER.to_u64() } } else { ai.ENTITY_NULL }
+    let who: marrow.LootEntities = marrow.LootEntities { this_entity: ai.EntityId { bits: mob }, attacker: killer, last_damage_player: killer }
+    let none: [marrow.LootStack; 0] = []
+    marrow.sim_begin_loot_modify_with_entities(s, info, none, who)
+    provide { marrow.SimHost(s) } { on_loot_modify() }
+    let out: Vec<marrow.LootStack> = marrow.sim_finish_loot_modify(s)
+    for i in 0u64..out.len() {
+        assert out[i].item_hash == hash("trofers:small_plate") && out[i].meta_id != 0u32 && out[i].count == 1u32
+    }
+    out.len().to_u32()
+}
+
+priv fn set_block(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: i32, state: u32) {
+    provide { marrow.SimHost(s) } { marrow.WorldWrite.set_block(0i32, x, Y, 0i32, state) }
+}
+
+// A trophy placed from an item (`held`), or by a command when `held` is false.
+priv fn place(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: i32, held: bool, flags: u32) {
+    set_block(s, x, PILLAR_STATE)
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.hook_id = 20u16
+    ev.x = x
+    ev.y = Y
+    ev.player_id = PLAYER
+    ev.block_hash = hash("trofers:small_pillar")
+    ev.flags = flags
+    if held {
+        ev.item_hash = hash("trofers:small_pillar")
+        ev.meta_id = 7u32
+        ev.flags = flags | marrow.EV_FLAG_ITEM_META
+        marrow.sim_set_item_components_snbt(s, ev.item_hash, 7u32, false, "{\"minecraft:custom_data\":{trofers_trophy:\"trofers:allay\"}}")
+    }
+    marrow.sim_set_event_context(s, ev)
+    provide { marrow.SimHost(s) } { on_block_place() }
+}
+
+priv fn committed(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: i32) {
+    set_block(s, x, 0u32)
+    let ev: marrow.BlockBreakCommittedEvent = marrow.BlockBreakCommittedEvent {
+        dim: 0i32, x: x, y: Y, z: 0i32, player_id: 0u32, state_id: PILLAR_STATE,
+        block_hash: hash("trofers:small_pillar"), held_item_hash: 0u64, held_meta_id: 0u32, flags: 0u32
+    }
+    provide { marrow.SimHost(s) } { on_block_break_committed(ev) }
+}
+
+// The loot of the broken block. Returns whether the drop carries a trophy.
+priv fn block_loot(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: i32) -> bool {
+    let block: u64 = hash("trofers:small_pillar")
+    let info: marrow.LootContextInfo = marrow.loot_context_info_empty()
+    info.block_hash = block
+    info.flags = marrow.LOOT_FLAG_HAS_BLOCK | marrow.LOOT_FLAG_HAS_ORIGIN
+    info.origin_x = x.to_f64() + 0.5f64
+    info.origin_y = Y.to_f64() + 0.5f64
+    info.origin_z = 0.5f64
+    let rolled: [marrow.LootStack; 1] = [marrow.LootStack { item_hash: block, count: 1u32, meta_id: 0u32 }]
+    marrow.sim_begin_loot_modify(s, info, rolled)
+    provide { marrow.SimHost(s) } { on_loot_modify() }
+    let out: Vec<marrow.LootStack> = marrow.sim_finish_loot_modify(s)
+    assert out.len() == 1u64 && out[0u64].item_hash == block && out[0u64].count == 1u32
+    out[0u64].meta_id != 0u32
+}
+
+priv fn click(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: i32, flags: u32, item: u64) -> bool {
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.hook_id = 22u16
+    ev.x = x
+    ev.y = Y
+    ev.player_id = PLAYER
+    ev.block_hash = hash("trofers:small_pillar")
+    ev.flags = flags
+    ev.item_hash = item
+    marrow.sim_set_event_context(s, ev)
+    marrow.sim_set_event_cancelled(s, false)
+    provide { marrow.SimHost(s) } { on_block_interact() }
+    marrow.sim_event_cancelled(s)
+}
+
+priv fn ticks(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, n: u32) {
+    for _ in 0u32..n {
+        provide { marrow.SimHost(s) } { on_server_tick() }
+    }
+}
+
+priv fn cookies(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> i64 {
+    let drops: Vec<marrow.SimDroppedItemEx> = marrow.sim_dropped_items_ex(s)
+    let total: i64 = 0i64
+    for i in 0u64..drops.len() { total += drops[i].stack.amount }
+    total
+}
+
+test "a mob a player kills drops at most one trophy per kill" {
+    let s = world()
+    defer close(move s)
+    set_options(s, 1.0f64, true)
+    assert kill(s, 10u64, true, "minecraft:allay") == 1u32
+    // A second roll for the same mob gives nothing more.
+    assert kill(s, 10u64, true, "minecraft:allay") == 0u32
+    assert kill(s, 11u64, true, "minecraft:allay") == 1u32
+}
+
+test "a death without a player, another mob and a chance of zero give no trophy" {
+    let s = world()
+    defer close(move s)
+    set_options(s, 1.0f64, true)
+    assert kill(s, 10u64, false, "minecraft:allay") == 0u32
+    assert kill(s, 11u64, true, "minecraft:cow") == 0u32
+    set_options(s, 0.0f64, true)
+    assert kill(s, 12u64, true, "minecraft:allay") == 0u32
+}
+
+test "the default chance is upstream's one in a thousand" {
+    let s = world()
+    defer close(move s)
+    let found: u32 = 0u32
+    for i in 0u64..20000u64 { found += kill(s, 100u64 + i, true, "minecraft:allay") }
+    // 20 expected.
+    assert found >= 6u32 && found <= 45u32
+}
+
+test "a drop file with an unknown condition is left out" {
+    let lib: Library = library_empty()
+    if parse_trophy("trofers:allay", ALLAY) is .Some(t) { lib.trophies.push(move t) }
+    assert !parse_drops(mut lib, DROPS.replace("minecraft:killed_by_player", "minecraft:weather_check"))
+    assert lib.drops.len() == 0u64
+    assert parse_drops(mut lib, DROPS)
+    assert lib.drops.len() == 1u64 && lib.drops[0u64].by_player && lib.drops[0u64].by_chance
+}
+
+test "a trophy file is read with upstream's defaults, and a scale left out is 1" {
+    let .Some(t) = parse_trophy("trofers:allay", ALLAY) else { assert false; return }
+    assert t.cooldown == 9600u32 && t.base == 0x606060u32 && t.accent == 0x68FFFFu32
+    assert t.show == SHOW_ENTITY && t.shown == hash("minecraft:allay") && t.scale == 0.25f32
+    assert t.label == "trophy.trofers.composed" && t.label_arg == "entity.minecraft.allay"
+    assert id_in_snbt(item_snbt(t)) == "trofers:allay"
+    let .Some(bare) = parse_trophy("a:b", "{\"display\":{},\"name\":\"Mine\"}") else { assert false; return }
+    assert bare.scale == 1.0f32 && bare.label == "Mine" && bare.name == "\"Mine\""
+    assert parse_trophy("a:b", "[1]").is_none()
+}
+
+test "a broken trophy drops as the same trophy, before or after the block is gone" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, 0u32)
+    // An explosion rolls the loot first and removes the block after.
+    assert block_loot(s, 3i32)
+    committed(s, 3i32)
+    // A player's break removes the block first.
+    assert block_loot(s, 3i32)
+    ticks(s, 1u32)
+    assert !block_loot(s, 3i32)
+}
+
+test "a block set by a command is empty and takes over nothing" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, 0u32)
+    place(s, 3i32, false, 0u32)
+    assert placed(s).len() == 0u64
+    assert !block_loot(s, 3i32)
+}
+
+test "a placed trophy waits its whole time before a reward, so breaking and placing gains nothing" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, 0u32)
+    assert placed(s)[0u64] == 9600u32
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 0i64
+    let messages: Vec<marrow.SimPlayerMessage> = marrow.sim_player_messages(s)
+    assert messages.len() == 1u64 && messages[0u64].text.contains("time.trofers.minutes")
+}
+
+test "a right click gives the reward once per wait" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, marrow.EV_FLAG_CREATIVE)
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 1i64
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 1i64
+    ticks(s, 9599u32)
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 1i64
+    ticks(s, 1u32)
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 2i64
+}
+
+test "no reward while sneaking with an item, without permission or with loot switched off" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, marrow.EV_FLAG_CREATIVE)
+    assert !click(s, 3i32, 1u32, hash("minecraft:stick"))
+    marrow.sim_set_player_may_interact(s, PLAYER, 0i32, 3i32, Y, 0i32, false)
+    assert !click(s, 3i32, 0u32, 0u64)
+    marrow.sim_set_player_may_interact(s, PLAYER, 0i32, 3i32, Y, 0i32, true)
+    let vitals: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vitals.game_mode = marrow.GAME_MODE_SPECTATOR
+    marrow.sim_set_player_vitals(s, PLAYER, .Some(vitals))
+    assert !click(s, 3i32, 0u32, 0u64)
+    marrow.sim_set_player_vitals(s, PLAYER, .None)
+    set_options(s, 0.001f64, false)
+    // The sound still plays, so the click is still taken.
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 0i64
+}
+
+test "only a creative player next to the block they clicked can pick its trophy" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, false, 0u32)
+    let request: prim.ByteWriter = prim.ByteWriter.new()
+    push_str(mut request, "trofers:allay")
+    let bytes: Vec<u8> = request.into_vec()
+    let vitals: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vitals.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(s, PLAYER, .Some(vitals))
+    // Without a click first.
+    marrow.sim_push_packet(s, channel(), PLAYER, bytes.view_of())
+    provide { marrow.SimHost(s) } { on_net_c2s() }
+    assert placed(s).len() == 0u64
+    assert click(s, 3i32, marrow.EV_FLAG_CREATIVE, 0u64)
+    // In survival.
+    marrow.sim_push_packet(s, channel(), PLAYER, bytes.view_of())
+    provide { marrow.SimHost(s) } { on_net_c2s() }
+    assert placed(s).len() == 0u64
+    assert click(s, 3i32, marrow.EV_FLAG_CREATIVE, 0u64)
+    vitals.game_mode = marrow.GAME_MODE_CREATIVE
+    marrow.sim_set_player_vitals(s, PLAYER, .Some(vitals))
+    marrow.sim_push_packet(s, channel(), PLAYER, bytes.view_of())
+    provide { marrow.SimHost(s) } { on_net_c2s() }
+    assert placed(s).len() == 1u64 && placed(s)[0u64] == 0u32
+}
+
+test "placed trophies come back after the world is left, and a save that cannot be read is kept" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, 0u32)
+    provide { marrow.SimHost(s) } {
+        on_world_save()
+        on_world_load()
+    }
+    assert placed(s).len() == 1u64 && placed(s)[0u64] == 9600u32
+    let junk: [u8; 4] = [1u8, 2u8, 3u8, 4u8]
+    provide { marrow.SimHost(s) } {
+        assert marrow.Save.save_blob(content.id_hash_full("trofers:trophies"), junk)
+        on_world_load()
+    }
+    place(s, 4i32, true, 0u32)
+    provide { marrow.SimHost(s) } {
+        on_world_save()
+        let out: [u8; 16] = [0u8; 16]
+        assert marrow.Save.load_blob(content.id_hash_full("trofers:trophies"), mut out) == 4i64
+    }
+}
+
+test "joining clears what the client showed from an earlier world" {
+    let s = world()
+    defer close(move s)
+    let c: Client = Client { dim: 0i32, shown: Vec.new<Shown>(), rows: Vec.new<Row>(), search: "" }
+    c.shown.push(Shown {
+        x: 3i32, y: Y, z: 0i32, yaw: 0.0f32, height: 6u8, base: 0u32, accent: 0u32, show: SHOW_NOTHING, shown: 0u64,
+        meta: 0u32, offset: [0.0f32; 3], rotation: [0.0f32; 3], scale: 1.0f32, anim: ANIM_FIXED, speed: 1.0f32
+    })
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.player_id = PLAYER
+    marrow.sim_set_event_context(s, ev)
+    // What the server sends comes back to be read.
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| { st.loopback = true })
+    provide { marrow.SimHost(s) } {
+        on_player_join()
+        let buf: [u8; 64] = [0u8; 64]
+        let .Some(got) = marrow.Net.recv(channel(), mut buf) else { assert false; return }
+        receive(mut c, buf[0u64..got.1.to_u64()])
+    }
+    assert c.shown.len() == 0u64
+}
+
+test "the client is told where each trophy stands and tints its base" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, 0u32)
+    let c: Client = Client { dim: 0i32, shown: Vec.new<Shown>(), rows: Vec.new<Row>(), search: "" }
+    provide { marrow.SimHost(s) } {
+        if marrow.state_claim_server<std.Box<Server>>(server_new) is .Some(found) {
+            let lease: marrow.StateLease<std.Box<Server>> = move found
+            let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+            library(mut v[0u64])
+            let packets: Vec<Vec<u8>> = placed_packets(v[0u64], 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+            assert packets.len() == 1u64
+            receive(mut c, packets[0u64].view_of())
+            marrow.state_release<std.Box<Server>>(move lease)
+        }
+    }
+    assert c.shown.len() == 1u64 && c.shown[0u64].x == 3i32 && c.shown[0u64].height == 6u8
+    assert c.shown[0u64].yaw == -90.0f32 && c.shown[0u64].shown == hash("minecraft:allay")
+    assert marrow.sim_block_tint_layer_at(s, 0i32, 3i32, Y, 0i32, 1u8) == .Some(0x68FFFFFFu32)
+    // A first message without it takes the tint away.
+    let empty: prim.ByteWriter = prim.ByteWriter.new()
+    empty.push_u8(PKT_PLACED)
+    empty.push_u8(1u8)
+    empty.push_i32_le(0i32)
+    empty.push_u16_le(0u16)
+    let bytes: Vec<u8> = empty.into_vec()
+    provide { marrow.SimHost(s) } { receive(mut c, bytes.view_of()) }
+    assert c.shown.len() == 0u64
+    assert marrow.sim_block_tint_layer_at(s, 0i32, 3i32, Y, 0i32, 1u8).is_none()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn draw_many(t: Shown) -> f32 {
+    let out: f32 = 0.0f32
+    for i in 0u32..256u32 {
+        out += mob_instance(t, i.to_f64()).yaw_deg + item_instance(t, i.to_f64()).scale[0u64]
+    }
+    out
+}
+
+test "what is drawn for a trophy is built without allocating, and stands on top of the base" {
+    let t: Shown = Shown {
+        x: 0i32, y: 64i32, z: 0i32, yaw: -90.0f32, height: 8u8, base: 0u32, accent: 0u32, show: SHOW_ENTITY, shown: 1u64,
+        meta: 0u32, offset: [0.0f32, 0.0f32, 16.0f32], rotation: [0.0f32; 3], scale: 0.25f32, anim: ANIM_TUMBLING,
+        speed: 1.0f32
+    }
+    assert draw_many(t) != 0.0f32
+    t.anim = ANIM_FIXED
+    let mob: marrow.WorldEntityInstance = mob_instance(t, 40.0f64)
+    assert mob.pos[1u64] == 64.5f64 && mob.yaw_deg == 90.0f32
+    // One block to the front of a block that faces east.
+    assert std.f64.abs(mob.pos[0u64] - (-0.5f64)) < 0.001f64
+}
+
+test "an item stands on the base, not above it" {
+    let t: Shown = Shown {
+        x: 0i32, y: 64i32, z: 0i32, yaw: 0.0f32, height: 8u8, base: 0u32, accent: 0u32, show: SHOW_ITEM, shown: 1u64,
+        meta: 0u32, offset: [0.0f32; 3], rotation: [0.0f32; 3], scale: 1.0f32, anim: ANIM_FIXED, speed: 1.0f32
+    }
+    // Upstream draws a flat item half a block large, its middle a quarter block over the base.
+    let item: marrow.WorldItemInstance = item_instance(t, 0.0f64)
+    assert std.f64.abs(item.pos[1u64] - 64.75f64) < 0.001f64 && item.scale[1u64] == 0.5f32
+}
+
+test "a drop file without a list of conditions is left out" {
+    let lib: Library = library_empty()
+    if parse_trophy("trofers:allay", ALLAY) is .Some(t) { lib.trophies.push(move t) }
+    // Read as no condition, these would drop on every death.
+    assert !parse_drops(mut lib, DROPS.replace("conditions", "conditons"))
+    assert !parse_drops(mut lib, "{\"conditions\":\"minecraft:killed_by_player\",\"trophy_base\":\"trofers:small_plate\",\"trophies\":{\"minecraft:allay\":\"trofers:allay\"}}")
+    assert lib.drops.len() == 0u64
+}
+
+priv fn long_text() -> str {
+    let out: str = ""
+    for _ in 0u32..6550u32 { out.push("0123456789") }
+    out
+}
+
+test "a trophy whose name the game refuses still drops as that trophy" {
+    let s = world()
+    defer close(move s)
+    data(s, "trofers:trofers/trophies/long.json", "{\"name\":\"${long_text()}\"}")
+    data(s, "trofers:trofers/entity_drops/long.json", DROPS.replace("minecraft:allay", "minecraft:cow").replace("trofers:allay", "trofers:long"))
+    set_options(s, 1.0f64, true)
+    assert kill(s, 10u64, true, "minecraft:cow") == 1u32
+}
+
+test "a placed trophy keeps its id when its item has a long description" {
+    let s = world()
+    defer close(move s)
+    set_block(s, 3i32, PILLAR_STATE)
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.hook_id = 20u16
+    ev.x = 3i32
+    ev.y = Y
+    ev.player_id = PLAYER
+    ev.block_hash = hash("trofers:small_pillar")
+    ev.item_hash = ev.block_hash
+    ev.meta_id = 9u32
+    ev.flags = marrow.EV_FLAG_ITEM_META
+    marrow.sim_set_item_components_snbt(s, ev.item_hash, 9u32, false, "{\"minecraft:lore\":[\"${long_text()[0u64..20000u64]}\"],\"minecraft:custom_data\":{trofers_trophy:\"trofers:allay\"}}")
+    marrow.sim_set_event_context(s, ev)
+    provide { marrow.SimHost(s) } { on_block_place() }
+    assert placed(s).len() == 1u64
+}
+
+test "picking never stores more trophies than a save is read with" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, false, 0u32)
+    assert click(s, 3i32, marrow.EV_FLAG_CREATIVE, 0u64)
+    let vitals: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vitals.game_mode = marrow.GAME_MODE_CREATIVE
+    marrow.sim_set_player_vitals(s, PLAYER, .Some(vitals))
+    provide { marrow.SimHost(s) } {
+        if marrow.state_claim_server<std.Box<Server>>(server_new) is .Some(found) {
+            let lease: marrow.StateLease<std.Box<Server>> = move found
+            let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+            for i in 0u64..MAX_TROPHIES {
+                v[0u64].placed.push(Placed { dim: 1i32, x: i.to_i32(), y: 0i32, z: 0i32, id: "a:b", cool: 0u32 })
+            }
+            pick(mut v[0u64], PLAYER, "trofers:allay")
+            assert v[0u64].placed.len() == MAX_TROPHIES
+            marrow.state_release<std.Box<Server>>(move lease)
+        }
+    }
+}
+
+test "sneaking with only the other hand full gives no reward, as upstream" {
+    let s = world()
+    defer close(move s)
+    place(s, 3i32, true, marrow.EV_FLAG_CREATIVE)
+    provide { marrow.SimHost(s) } {
+        let got: marrow.TransferResult = marrow.WorldWrite.player_inventory_transfer(PLAYER, 40u16, content.id_hash_full("minecraft:torch"), 0u32, 1i64, 0u16, false)
+        assert got.moved == 1i64
+    }
+    assert !click(s, 3i32, 1u32, 0u64)
+    assert cookies(s) == 0i64
+    // Standing, the torch changes nothing.
+    assert click(s, 3i32, 0u32, 0u64)
+    assert cookies(s) == 1i64
+}
+
+test "a trophy effect keeps its particle and icon settings" {
+    let s = world()
+    defer close(move s)
+    data(s, "trofers:trofers/trophies/quiet.json", "{\"effects\":{\"rewards\":{\"mob_effect\":{\"id\":\"minecraft:night_vision\",\"duration\":400,\"show_icon\":false}}}}")
+    set_block(s, 3i32, PILLAR_STATE)
+    provide { marrow.SimHost(s) } {
+        if marrow.state_claim_server<std.Box<Server>>(server_new) is .Some(found) {
+            let lease: marrow.StateLease<std.Box<Server>> = move found
+            let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+            v[0u64].placed.push(Placed { dim: 0i32, x: 3i32, y: Y, z: 0i32, id: "trofers:quiet", cool: 0u32 })
+            marrow.state_release<std.Box<Server>>(move lease)
+        }
+    }
+    assert click(s, 3i32, 0u32, 0u64)
+    let flags: u32 = std.sync.Shared.with_mutex<marrow.SimState, u32>(s, |mut st: marrow.SimState| {
+        if st.entity_combat.entity_effects_ex.len() != 1u64 { return 255u32 }
+        st.entity_combat.entity_effects_ex[0u64].flags.to_u32()
+    })
+    assert flags == marrow.EFFECT_APPLY_SHOW_PARTICLES.to_u32()
+}
+
+priv fn advance(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) {
+    provide { marrow.SimHost(s) } {
+        on_advancement(marrow.AdvancementEvent { player_id: PLAYER, adv_hash: content.id_hash_full(id), flags: 0u32 })
+    }
+}
+
+priv fn trophies_held(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> i64 {
+    let total: i64 = 0i64
+    provide { marrow.SimHost(s) } {
+        for slot in 0u16..36u16 {
+            let stack: marrow.StackHandle = marrow.WorldRead.player_slot_get(PLAYER, slot)
+            if stack.amount > 0i64 && stack.key == resource.key_from_bits(content.id_hash_full("trofers:small_plate")) { total += stack.amount }
+        }
+    }
+    total
+}
+
+test "a data pack can give a trophy for an advancement, and the option stops it" {
+    let s = world()
+    defer close(move s)
+    data(s, "trofers:trofers/advancement_drops/a.json", "{\"conditions\":[\"trofers:advancement_drops_enabled\"],\"trophy_base\":\"trofers:small_plate\",\"trophies\":{\"minecraft:story/root\":\"trofers:allay\"}}")
+    advance(s, "minecraft:story/mine_stone")
+    assert trophies_held(s) == 0i64
+    advance(s, "minecraft:story/root")
+    assert trophies_held(s) == 1i64
+    provide { marrow.SimHost(s) } {
+        if marrow.state_claim_server<std.Box<Server>>(server_new) is .Some(found) {
+            let lease: marrow.StateLease<std.Box<Server>> = move found
+            let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+            v[0u64].advancements = false
+            marrow.state_release<std.Box<Server>>(move lease)
+        }
+    }
+    advance(s, "minecraft:story/root")
+    assert trophies_held(s) == 1i64
+}

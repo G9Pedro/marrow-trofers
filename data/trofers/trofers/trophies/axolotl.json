@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#FBC1E2",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.axolotl.idle_air"
+    }
+  },
+  "entity": {
+    "id": "minecraft:axolotl",
+    "tag": {
+      "Variant": 0
+    }
+  },
+  "name": {
+    "color": "#FBC1E2",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.axolotl"
+      }
+    ]
+  }
+}

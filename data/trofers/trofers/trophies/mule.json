@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#89492C",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.mule.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:mule"
+  },
+  "name": {
+    "color": "#89492C",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.mule"
+      }
+    ]
+  }
+}

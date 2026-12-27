@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#A39482",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.witch.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:witch"
+  },
+  "name": {
+    "color": "#A39482",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.witch"
+      }
+    ]
+  }
+}

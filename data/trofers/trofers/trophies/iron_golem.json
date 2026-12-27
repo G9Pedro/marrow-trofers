@@ -1,0 +1,34 @@
+{
+  "colors": {
+    "accent": "#CDB297",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.iron_golem.repair"
+    }
+  },
+  "entity": {
+    "id": "minecraft:iron_golem",
+    "tag": {
+      "UUID": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "name": {
+    "color": "#CDB297",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.iron_golem"
+      }
+    ]
+  }
+}

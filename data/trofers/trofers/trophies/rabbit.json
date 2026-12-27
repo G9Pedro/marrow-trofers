@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#A28B72",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.rabbit.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:rabbit",
+    "tag": {
+      "RabbitType": 0
+    }
+  },
+  "name": {
+    "color": "#A28B72",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.rabbit"
+      }
+    ]
+  }
+}

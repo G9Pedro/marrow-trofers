@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#817164",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.donkey.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:donkey"
+  },
+  "name": {
+    "color": "#817164",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.donkey"
+      }
+    ]
+  }
+}

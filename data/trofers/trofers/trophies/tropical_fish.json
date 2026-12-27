@@ -1,0 +1,39 @@
+{
+  "colors": {
+    "accent": "#FF4040",
+    "base": "#606060"
+  },
+  "display": {
+    "offset": [
+      -0.375,
+      1,
+      0
+    ],
+    "rotation": [
+      0,
+      0,
+      -90
+    ],
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.tropical_fish.flop"
+    }
+  },
+  "entity": {
+    "id": "minecraft:tropical_fish",
+    "tag": {
+      "Variant": 235798785
+    }
+  },
+  "name": {
+    "color": "#FF4040",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.tropical_fish"
+      }
+    ]
+  }
+}

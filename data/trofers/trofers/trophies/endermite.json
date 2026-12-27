@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#644B84",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.endermite.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:endermite"
+  },
+  "name": {
+    "color": "#644B84",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.endermite"
+      }
+    ]
+  }
+}

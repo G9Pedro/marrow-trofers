@@ -1,0 +1,32 @@
+{
+  "colors": {
+    "accent": "#835F80",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "mob_effect": {
+        "duration": 400,
+        "id": "minecraft:night_vision"
+      }
+    },
+    "sound": {
+      "id": "minecraft:entity.bat.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:bat"
+  },
+  "name": {
+    "color": "#835F80",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.bat"
+      }
+    ]
+  }
+}

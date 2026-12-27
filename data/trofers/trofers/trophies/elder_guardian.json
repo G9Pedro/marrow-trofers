@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#BFBBAA",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.10625
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.elder_guardian.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:elder_guardian"
+  },
+  "name": {
+    "color": "#BFBBAA",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.elder_guardian"
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#425F90",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.llama.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:trader_llama",
+    "tag": {
+      "Variant": 2
+    }
+  },
+  "name": {
+    "color": "#425F90",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.trader_llama"
+      }
+    ]
+  }
+}

@@ -1,0 +1,701 @@
+namespace trofers
+
+// Server side: drops, placed trophies, rewards, the picker list and saving.
+
+priv const SAVE_MAGIC: u32 = 0x3146_5254u32
+/// Most placed trophies read from a save.
+pub const MAX_TROPHIES: u64 = 65536u64
+/// Ticks between two looks at what the players see and for blocks that are gone.
+pub const LOOK_TICKS: u64 = 10u64
+/// Trophies further from a player than this many blocks are not told to them.
+priv const VIEW: f64 = 512.0f64
+/// `EventContext.flags` bit of a sneaking player, which the SDK does not name.
+priv const EV_FLAG_SNEAKING: u32 = 1u32
+/// Inventory slot of the other hand.
+priv const OFFHAND: u16 = 40u16
+
+/// One placed trophy. The game gives mod blocks no block entity, so this is its data.
+pub struct Placed {
+    pub dim: i32
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub id: str
+    /// Ticks until the next reward.
+    pub cool: u32
+}
+
+/// What one player was last told.
+@derive(Copy)
+pub struct Told {
+    pub player: u32
+    pub hash: u64
+}
+
+/// The trophy block a creative player is picking for.
+@derive(Copy)
+pub struct Picking {
+    pub player: u32
+    pub dim: i32
+    pub x: i32
+    pub y: i32
+    pub z: i32
+}
+
+pub struct Server {
+    pub lib: Library
+    /// Data pack revision `lib` was read at.
+    pub revision: u64
+    pub have_lib: bool
+    pub placed: Vec<Placed>
+    /// Broken this tick: their drops are rolled after the block is gone.
+    pub gone: Vec<Placed>
+    pub told: Vec<Told>
+    pub picking: Vec<Picking>
+    /// The save was read; a save that cannot be read is never written over.
+    pub loaded: bool
+    pub dirty: bool
+    pub tick: u64
+    pub rng: u64
+    pub chance: f64
+    pub loot: bool
+    pub effects: bool
+    /// The advancement drops option.
+    pub advancements: bool
+    pub options_stale: bool
+    /// The mob of the last trophy drop.
+    pub awarded: u64
+}
+
+priv fn server_new() -> std.Box<Server> {
+    std.Box.new(Server {
+        lib: library_empty(), revision: 0u64, have_lib: false, placed: Vec.new<Placed>(), gone: Vec.new<Placed>(),
+        told: Vec.new<Told>(), picking: Vec.new<Picking>(), loaded: false, dirty: false, tick: 0u64,
+        rng: 0x9E37_79B9_7F4A_7C15u64, chance: 0.001f64, loot: true, effects: true, advancements: true, options_stale: true, awarded: 0u64
+    })
+}
+
+priv fn claim() -> Option<marrow.StateLease<std.Box<Server>>> needs { marrow.Core } {
+    marrow.state_claim_server<std.Box<Server>>() { server_new() }
+}
+
+priv fn save_key() -> u64 { content.id_hash_full("trofers:trophies") }
+
+priv fn options(mut s: Server) needs { marrow.Save } {
+    if !s.options_stale { return }
+    s.options_stale = false
+    s.chance = std.f64.clamp(marrow.cfg_f32("trophy_chance", 0.001f32).to_f64(), 0.0f64, 1.0f64)
+    s.advancements = marrow.cfg_bool("enable_advancement_drops", true)
+    s.loot = marrow.cfg_bool("enable_trophy_loot", true)
+    s.effects = marrow.cfg_bool("enable_trophy_effects", true)
+}
+
+priv fn library(mut s: Server) needs { marrow.Data, marrow.Core } {
+    let revision: u64 = marrow.Data.data_revision()
+    if s.have_lib && s.revision == revision { return }
+    s.lib = read_library()
+    s.revision = revision
+    s.have_lib = true
+    // What clients show comes from the files.
+    for i in 0u64..s.told.len() { s.told[i].hash = 0u64 }
+}
+
+priv fn save(mut s: Server) needs { marrow.Save } {
+    if !s.loaded { return }
+    let w: prim.ByteWriter = prim.ByteWriter.new()
+    w.push_u32_le(SAVE_MAGIC)
+    w.push_u32_le(s.placed.len().to_u32())
+    for i in 0u64..s.placed.len() {
+        w.push_i32_le(s.placed[i].dim)
+        w.push_i32_le(s.placed[i].x)
+        w.push_i32_le(s.placed[i].y)
+        w.push_i32_le(s.placed[i].z)
+        w.push_u32_le(s.placed[i].cool)
+        push_str(mut w, s.placed[i].id)
+    }
+    let bytes: Vec<u8> = w.into_vec()
+    if marrow.Save.save_blob(save_key(), bytes.view_of()) { s.dirty = false }
+}
+
+/// Writes a short text with its length.
+pub fn push_str(mut w: prim.ByteWriter, s: str) {
+    let n: u64 = if s.len() > 4096u64 { 4096u64 } else { s.len() }
+    w.push_u16_le(n.to_u16())
+    for i in 0u64..n { w.push_u8(s.byte(i)) }
+}
+
+/// Reads what `push_str` wrote.
+pub fn read_str(mut r: prim.ByteReader) -> Option<str> {
+    let n: u64 = r.read_u16_le()?.to_u64()
+    if n > 4096u64 { return .None }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0u64..n { out.push_byte(r.read_u8()?) }
+    .Some(out.to_str() catch { std.Malformed { .. } => "" })
+}
+
+/// The trophies of a save, or `.None` for a blob that cannot be read.
+pub fn read_save(bytes: [u8]) -> Option<Vec<Placed>> {
+    let r: prim.ByteReader = prim.ByteReader.new(bytes)
+    if r.read_u32_le()? != SAVE_MAGIC { return .None }
+    let total: u64 = r.read_u32_le()?.to_u64()
+    if total > MAX_TROPHIES { return .None }
+    let out: Vec<Placed> = Vec.new<Placed>()
+    for _ in 0u64..total {
+        let dim: i32 = r.read_i32_le()?
+        let x: i32 = r.read_i32_le()?
+        let y: i32 = r.read_i32_le()?
+        let z: i32 = r.read_i32_le()?
+        let cool: u32 = r.read_u32_le()?
+        let id: str = read_str(mut r)?
+        out.push(Placed { dim, x, y, z, id: move id, cool })
+    }
+    .Some(move out)
+}
+
+priv fn load(mut s: Server) needs { marrow.Save } {
+    if s.loaded { return }
+    let none: [u8; 1] = [0u8]
+    let n: i64 = marrow.Save.load_blob(save_key(), mut none[0u64..0u64])
+    // `-1` says there is no save yet.
+    if n == -1i64 || n == 0i64 {
+        s.loaded = true
+        return
+    }
+    if n < 0i64 || n > 16_000_000i64 { return }
+    let bytes: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0u8)
+    if marrow.Save.load_blob(save_key(), mut bytes.view_of_mut()) != n { return }
+    let .Some(found) = read_save(bytes.view_of()) else { return }
+    s.placed = move found
+    s.loaded = true
+}
+
+priv fn find(list: Vec<Placed>, dim: i32, x: i32, y: i32, z: i32) -> Option<u64> {
+    for i in 0u64..list.len() {
+        if list[i].x == x && list[i].z == z && list[i].y == y && list[i].dim == dim { return .Some(i) }
+    }
+    .None
+}
+
+priv fn take(mut list: Vec<Placed>, i: u64) -> Option<Placed> {
+    try { .Some(list.swap_remove(i)?) } catch { std.NotFound { .. } => .None }
+}
+
+priv fn forget(mut s: Server, dim: i32, x: i32, y: i32, z: i32) {
+    if find(s.placed, dim, x, y, z) is .Some(i) && take(mut s.placed, i).is_some() {
+        s.dirty = true
+    }
+    if find(s.gone, dim, x, y, z) is .Some(i) {
+        let _: Option<Placed> = take(mut s.gone, i)
+    }
+}
+
+priv fn random(mut s: Server) -> f64 {
+    let x: u64 = s.rng
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    s.rng = x
+    (x >> 11u64).to_f64() / 9007199254740992.0f64
+}
+
+// The item components of the trophy `id`, or `0`. A trophy no data pack has keeps its id, and so does
+// one whose name or lines the game refuses.
+priv fn meta_of(s: Server, id: str) -> u32 needs { marrow.WorldWrite } {
+    if trophy_index(s.lib, id) is .Some(i) {
+        let full: u32 = marrow.WorldWrite.component_intern_snbt(0u32, marrow.SNBT_ITEM_COMPONENTS, item_snbt(s.lib.trophies[i]))
+        if full != 0xFFFF_FFFFu32 { return full }
+    }
+    let bare: str = "{\"minecraft:custom_data\":{trofers_trophy:${quoted(id)}}}"
+    let meta: u32 = marrow.WorldWrite.component_intern_snbt(0u32, marrow.SNBT_ITEM_COMPONENTS, bare)
+    if meta == 0xFFFF_FFFFu32 { 0u32 } else { meta }
+}
+
+priv fn entity_drop(mut s: Server, info: marrow.LootContextInfo) needs { marrow.Core, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let .Some(who) = marrow.WorldWrite.loot_entities() else { return }
+    if who.this_entity.bits == 0u64 || who.this_entity.bits == s.awarded { return }
+    options(mut s)
+    library(mut s)
+    let by_player: bool = who.last_damage_player.bits != 0u64
+    for i in 0u64..s.lib.drops.len() {
+        let d: Drop = s.lib.drops[i]
+        if d.source != info.entity_type_hash { continue }
+        // Upstream's `killed_by_player`. Without it, only the mob's own loot table counts.
+        if d.by_player && !by_player { continue }
+        if !d.by_player && !by_player && info.table_hash != d.table { continue }
+        if d.by_chance && !(random(mut s) < s.chance) { continue }
+        let meta: u32 = meta_of(s, s.lib.trophies[d.trophy].id)
+        if meta == 0u32 { return }
+        let edit: marrow.LootEdit = marrow.LootEdit { op: marrow.LOOT_EDIT_ADD, count: 1u32, meta_id: meta, flags: 0u32, a_hash: d.base, b_hash: 0u64 }
+        // One kill gives at most one trophy.
+        if marrow.WorldWrite.loot_edit(edit) { s.awarded = who.this_entity.bits }
+        return
+    }
+}
+
+/// Every loot roll: a mob's death can add a trophy, and a broken trophy block keeps its trophy.
+pub fn on_loot_modify() needs { marrow.Core, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let .Some(info) = marrow.WorldWrite.loot_info() else { return }
+    if base_of(info.block_hash).is_some() {
+        if (info.flags & marrow.LOOT_FLAG_HAS_ORIGIN) == 0u32 { return }
+        let .Some(lease) = claim() else { return }
+        defer marrow.state_release<std.Box<Server>>(move lease)
+        let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+        load(mut v[0u64])
+        let x: i32 = std.f64.floor(info.origin_x).to_i32()
+        let y: i32 = std.f64.floor(info.origin_y).to_i32()
+        let z: i32 = std.f64.floor(info.origin_z).to_i32()
+        let id: str = if find(v[0u64].placed, info.dim, x, y, z) is .Some(i) {
+            v[0u64].placed[i].id.clone()
+        } else if find(v[0u64].gone, info.dim, x, y, z) is .Some(i) {
+            v[0u64].gone[i].id.clone()
+        } else {
+            ""
+        }
+        if id.is_empty() { return }
+        library(mut v[0u64])
+        let meta: u32 = meta_of(v[0u64], id)
+        if meta == 0u32 { return }
+        // Upstream copies the trophy from the block entity onto the dropped block.
+        let edit: marrow.LootEdit = marrow.LootEdit { op: marrow.LOOT_EDIT_REPLACE, count: 0u32, meta_id: meta, flags: 0u32, a_hash: info.block_hash, b_hash: info.block_hash }
+        let _: bool = marrow.WorldWrite.loot_edit(edit)
+        return
+    }
+    if (info.flags & marrow.LOOT_FLAG_HAS_ENTITY) == 0u32 || info.block_hash != 0u64 { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    entity_drop(mut v[0u64], info)
+}
+
+/// A trophy base was placed, by a player, a command or a structure.
+pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.Data, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if base_of(ev.block_hash).is_none() { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    load(mut v[0u64])
+    forget(mut v[0u64], ev.dim, ev.x, ev.y, ev.z)
+    let meta: u32 = marrow.event_item_meta_id(ev)
+    if ev.item_hash == 0u64 || meta == 0u32 { return }
+    let none: [u8; 0] = []
+    let n: i64 = marrow.WorldRead.item_components_snbt(ev.item_hash, meta, false, mut none)
+    if n <= 0i64 || n > 1_048_576i64 { return }
+    let text: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0u8)
+    if marrow.WorldRead.item_components_snbt(ev.item_hash, meta, false, mut text.view_of_mut()) != n { return }
+    let id: str = id_in_snbt(std.text.from_utf8_lossy(text.view_of()))
+    if id.is_empty() || v[0u64].placed.len() >= MAX_TROPHIES { return }
+    library(mut v[0u64])
+    // A placed trophy starts its wait anew, so breaking and placing gives no second reward.
+    let cool: u32 = if (ev.flags & marrow.EV_FLAG_CREATIVE) != 0u32 { 0u32 } else { cooldown_of(v[0u64].lib, id) }
+    v[0u64].placed.push(Placed { dim: ev.dim, x: ev.x, y: ev.y, z: ev.z, id: move id, cool })
+    v[0u64].dirty = true
+}
+
+priv fn cooldown_of(lib: Library, id: str) -> u32 {
+    if trophy_index(lib, id) is .Some(i) { return lib.trophies[i].cooldown }
+    0u32
+}
+
+/// The block is really gone. Its trophy stays at hand until the drops are rolled.
+pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent) needs { marrow.Core, marrow.Save } {
+    if base_of(ev.block_hash).is_none() { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    load(mut v[0u64])
+    if find(v[0u64].placed, ev.dim, ev.x, ev.y, ev.z) is .Some(i) {
+        if take(mut v[0u64].placed, i) is .Some(old) {
+            v[0u64].gone.push(move old)
+            v[0u64].dirty = true
+        }
+    }
+}
+
+/// The wait as a text component, as upstream words it.
+pub fn wait_text(ticks: u32) -> str {
+    let seconds: u32 = (ticks + 20u32) / 20u32
+    let minutes: u32 = seconds / 60u32
+    let hours: u32 = minutes / 60u32
+    let (key, n) = if seconds <= 1u32 { ("second", 0u32) }
+        else if seconds < 60u32 { ("seconds", seconds) }
+        else if minutes == 1u32 { ("minute", 0u32) }
+        else if minutes < 60u32 { ("minutes", minutes) }
+        else if hours == 1u32 { ("hour", 0u32) }
+        else { ("hours", hours) }
+    let time: str = if n == 0u32 { "{\"translate\":\"time.trofers.$key\"}" } else { "{\"translate\":\"time.trofers.$key\",\"with\":[\"$n\"]}" }
+    "{\"translate\":\"message.trofers.reward_cooldown\",\"with\":[$time]}"
+}
+
+priv fn rewards(mut s: Server, at: u64, i: u64, ev: marrow.EventContext) needs { marrow.WorldWrite } {
+    let gives_loot: bool = s.loot && s.lib.trophies[i].loot != 0u64
+    let gives_effect: bool = s.effects && s.lib.trophies[i].effect != 0u64
+    if !gives_loot && !gives_effect { return }
+    if s.placed[at].cool > 0u32 {
+        let _: bool = marrow.WorldWrite.send_player_message(ev.player_id, marrow.MSG_KIND_ACTIONBAR | marrow.MSG_FLAG_JSON, wait_text(s.placed[at].cool))
+        return
+    }
+    s.placed[at].cool = s.lib.trophies[i].cooldown
+    s.dirty = true
+    if gives_loot {
+        let up: f64 = 0.2f64 + height_of(ev.block_hash).to_f64() / 16.0f64
+        let top: marrow.Vec3d = marrow.Vec3d { x: ev.x.to_f64() + 0.5f64, y: ev.y.to_f64() + up, z: ev.z.to_f64() + 0.5f64 }
+        let out: [marrow.LootStack; 32] = [marrow.loot_stack_empty(); 32]
+        let n: u32 = marrow.WorldWrite.roll_loot_table(ev.dim, s.lib.trophies[i].loot, marrow.LOOT_SET_CHEST, top, ai.ENTITY_NULL, 0u64, 0u32, 0.0f32, 0u32, mut out)
+        for k in 0u64..(if n > 32u32 { 32u64 } else { n.to_u64() }) {
+            let stack: marrow.StackHandle = marrow.StackHandle { key: resource.key_from_bits(out[k].item_hash), amount: out[k].count.to_i64(), aux_val: out[k].meta_id.to_u64() }
+            let _: bool = marrow.WorldWrite.drop_item_ex(ev.dim, top, marrow.Vec3d { x: 0.0f64, y: 0.2f64, z: 0.0f64 }, stack, 10i32)
+        }
+    }
+    if gives_effect {
+        let flags: u8 = (if s.lib.trophies[i].ambient { marrow.EFFECT_APPLY_AMBIENT } else { 0u8 })
+            | (if s.lib.trophies[i].particles { marrow.EFFECT_APPLY_SHOW_PARTICLES } else { 0u8 })
+            | (if s.lib.trophies[i].icon { marrow.EFFECT_APPLY_SHOW_ICON } else { 0u8 })
+        let _: bool = marrow.WorldWrite.entity_effect_ex(marrow.player_entity(ev.player_id).bits, s.lib.trophies[i].effect,
+            s.lib.trophies[i].duration, s.lib.trophies[i].amplifier, flags)
+    }
+}
+
+priv fn height_of(block: u64) -> u8 {
+    if base_of(block) is .Some(b) { return base_height(b) }
+    0u8
+}
+
+/// Right click: a creative player picks a trophy, others get its sound and reward.
+pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Net, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if base_of(ev.block_hash).is_none() || ev.player_id == 0u32 || ev.hand != 0u8 { return }
+    // The game skips a block's own right click while the player sneaks with an item.
+    if (ev.flags & EV_FLAG_SNEAKING) != 0u32
+        && (ev.item_hash != 0u64 || marrow.WorldRead.player_slot_get(ev.player_id, OFFHAND).amount > 0i64) { return }
+    if !marrow.WorldRead.player_may_interact(ev.player_id, ev.dim, ev.x, ev.y, ev.z) { return }
+    // The game never asks a block for a spectator's click.
+    if marrow.WorldRead.player_vitals(ev.player_id) is .Some(vitals) && vitals.game_mode == marrow.GAME_MODE_SPECTATOR { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    load(mut v[0u64])
+    options(mut v[0u64])
+    library(mut v[0u64])
+    if (ev.flags & marrow.EV_FLAG_CREATIVE) != 0u32 {
+        marrow.Core.cancel_event()
+        open_picker(mut v[0u64], Picking { player: ev.player_id, dim: ev.dim, x: ev.x, y: ev.y, z: ev.z })
+        return
+    }
+    let .Some(at) = find(v[0u64].placed, ev.dim, ev.x, ev.y, ev.z) else { return }
+    let .Some(i) = trophy_index(v[0u64].lib, v[0u64].placed[at].id) else { return }
+    let sound: u64 = v[0u64].lib.trophies[i].sound
+    if sound != 0u64 {
+        let middle: marrow.Vec3d = marrow.Vec3d { x: ev.x.to_f64() + 0.5f64, y: ev.y.to_f64() + 0.5f64, z: ev.z.to_f64() + 0.5f64 }
+        marrow.WorldWrite.play_sound(sound, 0u64, ev.dim, middle, v[0u64].lib.trophies[i].volume,
+            v[0u64].lib.trophies[i].pitch, marrow.encode_client_sound_flags(marrow.SOUND_SOURCE_BLOCKS, false) ?? 0u16)
+    }
+    let consumes: bool = sound != 0u64
+        || (v[0u64].loot && v[0u64].lib.trophies[i].loot != 0u64)
+        || (v[0u64].effects && v[0u64].lib.trophies[i].effect != 0u64)
+    rewards(mut v[0u64], at, i, ev)
+    if consumes { marrow.Core.cancel_event() }
+}
+
+/// The message with every trophy a player may pick.
+pub fn list_packet(lib: Library) -> Vec<u8> {
+    let body: prim.ByteWriter = prim.ByteWriter.new()
+    let n: u16 = 0u16
+    for i in 0u64..lib.trophies.len() {
+        if lib.trophies[i].hidden { continue }
+        let size: u64 = 6u64 + lib.trophies[i].id.len() + lib.trophies[i].label.len() + lib.trophies[i].label_arg.len()
+        if body.len() + size + 3u64 > PACKET_BYTES { break }
+        push_str(mut body, lib.trophies[i].id)
+        push_str(mut body, lib.trophies[i].label)
+        push_str(mut body, lib.trophies[i].label_arg)
+        n += 1u16
+    }
+    let w: prim.ByteWriter = prim.ByteWriter.new()
+    w.push_u8(PKT_LIST)
+    w.push_u16_le(n)
+    let all: Vec<u8> = body.into_vec()
+    w.push_bytes(all.view_of())
+    w.into_vec()
+}
+
+priv fn open_picker(mut s: Server, p: Picking) needs { marrow.WorldWrite, marrow.Net } {
+    forget_picking(mut s, p.player)
+    s.picking.push(p)
+    let bytes: Vec<u8> = list_packet(s.lib)
+    let _: bool = marrow.Net.send_player(p.player, channel(), bytes.view_of())
+    let _: bool = marrow.WorldWrite.open_screen(p.player, SCREEN_PICK, p.dim, p.x, p.y, p.z)
+}
+
+priv fn forget_picking(mut s: Server, player: u32) {
+    let i: u64 = s.picking.len()
+    while i > 0u64 {
+        i -= 1u64
+        if s.picking[i].player == player {
+            let _: bool = try { let _gone = s.picking.swap_remove(i)?; true } catch { std.NotFound { .. } => false }
+        }
+    }
+}
+
+priv fn block_at(dim: i32, x: i32, y: i32, z: i32) -> u64 needs { marrow.WorldRead } {
+    let buf: [u8; 256] = [0u8; 256]
+    let n: i64 = marrow.WorldRead.block_state_name(marrow.WorldRead.get_block(dim, x, y, z), mut buf)
+    if n <= 0i64 || n > 256i64 { return 0u64 }
+    let end: u64 = 0u64
+    while end < n.to_u64() && buf[end] != '[' { end += 1u64 }
+    std.hash.xxh64(buf[0u64..end], 0u64)
+}
+
+/// Sets the trophy of the block a creative player picked for. The client is not trusted.
+pub fn pick(mut s: Server, player: u32, id: str) needs { marrow.WorldRead } {
+    let found: Option<Picking> = .None
+    for i in 0u64..s.picking.len() {
+        if s.picking[i].player == player { found = .Some(s.picking[i]) }
+    }
+    let .Some(p) = found else { return }
+    forget_picking(mut s, player)
+    let .Some(vitals) = marrow.WorldRead.player_vitals(player) else { return }
+    if vitals.game_mode != marrow.GAME_MODE_CREATIVE || marrow.WorldRead.player_dim(player) != p.dim { return }
+    let at: marrow.Vec3d = marrow.WorldRead.player_pos(player)
+    let dx: f64 = at.x - p.x.to_f64() - 0.5f64
+    let dy: f64 = at.y - p.y.to_f64() - 0.5f64
+    let dz: f64 = at.z - p.z.to_f64() - 0.5f64
+    if dx * dx + dy * dy + dz * dz > 64.0f64 { return }
+    if !marrow.WorldRead.player_may_interact(player, p.dim, p.x, p.y, p.z) { return }
+    if base_of(block_at(p.dim, p.x, p.y, p.z)).is_none() || trophy_index(s.lib, id).is_none() { return }
+    forget(mut s, p.dim, p.x, p.y, p.z)
+    // A save with more cannot be read back.
+    if s.placed.len() >= MAX_TROPHIES { return }
+    // A creative player sets no wait, as upstream.
+    s.placed.push(Placed { dim: p.dim, x: p.x, y: p.y, z: p.z, id: id.clone(), cool: 0u32 })
+    s.dirty = true
+}
+
+pub fn on_net_c2s() needs { marrow.Core, marrow.WorldRead, marrow.Net, marrow.Data, marrow.Save } {
+    let buf: [u8; 512] = [0u8; 512]
+    for _ in 0u32..16u32 {
+        let .Some((sender, len)) = marrow.Net.recv(channel(), mut buf) else { break }
+        if len > 512u32 { continue }
+        let r: prim.ByteReader = prim.ByteReader.new(buf[0u64..len.to_u64()])
+        let .Some(id) = read_str(mut r) else { continue }
+        let .Some(lease) = claim() else { return }
+        defer marrow.state_release<std.Box<Server>>(move lease)
+        let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+        load(mut v[0u64])
+        library(mut v[0u64])
+        pick(mut v[0u64], sender, id)
+    }
+}
+
+// One trophy as the client draws it.
+priv fn push_shown(mut w: prim.ByteWriter, s: Server, i: u64, yaw: f32, height: u8) {
+    w.push_i32_le(s.placed[i].x)
+    w.push_i32_le(s.placed[i].y)
+    w.push_i32_le(s.placed[i].z)
+    w.push_f32_le(yaw)
+    w.push_u8(height)
+    if trophy_index(s.lib, s.placed[i].id) is .Some(k) {
+        w.push_u32_le(s.lib.trophies[k].base)
+        w.push_u32_le(s.lib.trophies[k].accent)
+        w.push_u8(s.lib.trophies[k].show)
+        w.push_u64_le(s.lib.trophies[k].shown)
+        for a in 0u64..3u64 { w.push_f32_le(s.lib.trophies[k].offset[a]) }
+        for a in 0u64..3u64 { w.push_f32_le(s.lib.trophies[k].rotation[a]) }
+        w.push_f32_le(s.lib.trophies[k].scale)
+        w.push_u8(s.lib.trophies[k].anim)
+        w.push_f32_le(s.lib.trophies[k].speed)
+        push_str(mut w, s.lib.trophies[k].components)
+    } else {
+        w.push_u32_le(0xFFFFFFu32)
+        w.push_u32_le(0xFFFFFFu32)
+        w.push_u8(SHOW_NOTHING)
+        w.push_u64_le(0u64)
+        for _ in 0u32..7u32 { w.push_f32_le(0.0f32) }
+        w.push_u8(ANIM_FIXED)
+        w.push_f32_le(0.0f32)
+        push_str(mut w, "")
+    }
+}
+
+/// The yaw a trophy block facing this way turns what it shows by.
+pub fn facing_yaw(facing: str) -> f32 {
+    if facing == "east" { -90.0f32 } else if facing == "south" { -180.0f32 } else if facing == "west" { 90.0f32 } else { 0.0f32 }
+}
+
+/// The messages with the trophies around one player. The first says to drop what came before.
+pub fn placed_packets(s: Server, dim: i32, eye: marrow.Vec3d) -> Vec<Vec<u8>> needs { marrow.WorldRead } {
+    let near: Vec<u64> = Vec.new<u64>()
+    for i in 0u64..s.placed.len() {
+        if near.len() == MAX_SHOWN { break }
+        let dx: f64 = s.placed[i].x.to_f64() - eye.x
+        let dz: f64 = s.placed[i].z.to_f64() - eye.z
+        if s.placed[i].dim == dim && dx * dx + dz * dz <= VIEW * VIEW { near.push(i) }
+    }
+    let out: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let done: u64 = 0u64
+    let facing: [u8; 8] = [0u8; 8]
+    loop {
+        let body: prim.ByteWriter = prim.ByteWriter.new()
+        let n: u16 = 0u16
+        while done < near.len() && n.to_u64() < PER_PACKET && body.len() < PACKET_BYTES - 5000u64 {
+            let i: u64 = near[done]
+            done += 1u64
+            let state: u32 = marrow.WorldRead.get_block(dim, s.placed[i].x, s.placed[i].y, s.placed[i].z)
+            let f: i32 = marrow.WorldRead.block_state_prop(state, "facing", mut facing)
+            let yaw: f32 = if f > 0i32 && f <= 8i32 { facing_yaw(std.text.from_utf8_lossy(facing[0u64..f.to_u64()])) } else { 0.0f32 }
+            let height: u8 = height_of(block_at(dim, s.placed[i].x, s.placed[i].y, s.placed[i].z))
+            push_shown(mut body, s, i, yaw, height)
+            n += 1u16
+        }
+        let w: prim.ByteWriter = prim.ByteWriter.new()
+        w.push_u8(PKT_PLACED)
+        w.push_u8(if out.len() == 0u64 { 1u8 } else { 0u8 })
+        w.push_i32_le(dim)
+        w.push_u16_le(n)
+        let bytes: Vec<u8> = body.into_vec()
+        w.push_bytes(bytes.view_of())
+        out.push(w.into_vec())
+        if done >= near.len() { break }
+    }
+    move out
+}
+
+priv fn tell(mut s: Server) needs { marrow.WorldRead, marrow.Net } {
+    let ids: [u32; 256] = [0u32; 256]
+    let count: u32 = marrow.WorldRead.player_list(mut ids)
+    let told: Vec<Told> = Vec.new<Told>()
+    for k in 0u64..(if count > 256u32 { 256u64 } else { count.to_u64() }) {
+        let player: u32 = ids[k]
+        let packets: Vec<Vec<u8>> = placed_packets(s, marrow.WorldRead.player_dim(player), marrow.WorldRead.player_pos(player))
+        let hash: u64 = 1u64
+        for p in 0u64..packets.len() { hash = std.hash.xxh64(packets[p].view_of(), hash) }
+        let old: u64 = 0u64
+        for j in 0u64..s.told.len() {
+            if s.told[j].player == player { old = s.told[j].hash }
+        }
+        if old != hash {
+            for p in 0u64..packets.len() {
+                let _: bool = marrow.Net.send_player(player, channel(), packets[p].view_of())
+            }
+        }
+        told.push(Told { player, hash })
+    }
+    s.told = move told
+}
+
+// The waits run while their chunk is loaded, as upstream's block entities tick.
+priv fn count_down(mut s: Server) needs { marrow.WorldRead } {
+    for i in 0u64..s.placed.len() {
+        if s.placed[i].cool == 0u32 { continue }
+        if !marrow.WorldRead.is_loaded(s.placed[i].dim, s.placed[i].x >> 4i32, s.placed[i].z >> 4i32) { continue }
+        s.placed[i].cool -= 1u32
+        s.dirty = true
+    }
+}
+
+// Forgets trophies whose block went without an event.
+priv fn sweep(mut s: Server) needs { marrow.WorldRead } {
+    let i: u64 = s.placed.len()
+    while i > 0u64 {
+        i -= 1u64
+        let dim: i32 = s.placed[i].dim
+        let x: i32 = s.placed[i].x
+        let y: i32 = s.placed[i].y
+        let z: i32 = s.placed[i].z
+        if marrow.WorldRead.is_loaded(dim, x >> 4i32, z >> 4i32) && base_of(block_at(dim, x, y, z)).is_none() {
+            let _: Option<Placed> = take(mut s.placed, i)
+            s.dirty = true
+        }
+    }
+}
+
+/// One server tick. With no trophy placed this only looks at three counts.
+pub fn tick(mut s: Server) needs { marrow.WorldRead, marrow.Net, marrow.Data, marrow.Core } {
+    if s.placed.len() == 0u64 && s.gone.len() == 0u64 && s.told.len() == 0u64 { return }
+    s.gone.clear()
+    count_down(mut s)
+    s.tick += 1u64
+    if s.tick % LOOK_TICKS != 0u64 { return }
+    library(mut s)
+    sweep(mut s)
+    tell(mut s)
+    // Nothing placed and everybody told so.
+    if s.placed.len() == 0u64 { s.told.clear() }
+}
+
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.Net, marrow.Data, marrow.Save } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    load(mut v[0u64])
+    tick(mut v[0u64])
+}
+
+pub fn on_init() needs { marrow.Core, marrow.Save } {
+    marrow.state_drop_server<std.Box<Server>>()
+    let _: content.CfgStore = marrow.cfg_load(config_schema())
+}
+
+pub fn on_config_reload() needs { marrow.Core } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    v[0u64].options_stale = true
+}
+
+pub fn on_world_load() needs { marrow.Core, marrow.WorldRead, marrow.Save } {
+    marrow.state_drop_server<std.Box<Server>>()
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    load(mut v[0u64])
+    if marrow.WorldRead.world_info(0i32) is .Some(info) {
+        v[0u64].rng = (v[0u64].rng ^ info.game_time.to_u64()) | 1u64
+    }
+}
+
+pub fn on_world_save() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    if v[0u64].dirty { save(mut v[0u64]) }
+}
+
+/// A player who joins has been told nothing, whatever their game showed before.
+pub fn on_player_join() needs { marrow.Core, marrow.Net } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    // An empty first message: dimension 0, no trophies.
+    let empty: [u8; 8] = [PKT_PLACED, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let _: bool = marrow.Net.send_player(ev.player_id, channel(), empty)
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    forget_picking(mut v[0u64], ev.player_id)
+    for i in 0u64..v[0u64].told.len() {
+        if v[0u64].told[i].player == ev.player_id { v[0u64].told[i].hash = 0u64 }
+    }
+}
+
+
+/// A player completed an advancement.
+pub fn on_advancement(ev: marrow.AdvancementEvent) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    options(mut v[0u64])
+    library(mut v[0u64])
+    for i in 0u64..v[0u64].lib.awards.len() {
+        let d: Drop = v[0u64].lib.awards[i]
+        if d.source != ev.adv_hash || (d.by_option && !v[0u64].advancements) { continue }
+        if d.by_chance && !(random(mut v[0u64]) < v[0u64].chance) { continue }
+        let meta: u32 = meta_of(v[0u64], v[0u64].lib.trophies[d.trophy].id)
+        if meta == 0u32 { continue }
+        let at: marrow.Vec3d = marrow.WorldRead.player_pos(ev.player_id)
+        if marrow.WorldWrite.player_give(ev.player_id, d.base, meta, 1u32) {
+            marrow.WorldWrite.play_sound(content.id_hash_full("minecraft:entity.item.pickup"), 0u64, marrow.WorldRead.player_dim(ev.player_id),
+                at, 0.2f32, 1.0f32, marrow.encode_client_sound_flags(marrow.SOUND_SOURCE_PLAYERS, false) ?? 0u16)
+        } else {
+            let stack: marrow.StackHandle = marrow.StackHandle { key: resource.key_from_bits(d.base), amount: 1i64, aux_val: meta.to_u64() }
+            let _: bool = marrow.WorldWrite.drop_item_ex(marrow.WorldRead.player_dim(ev.player_id), at, marrow.Vec3d { x: 0.0f64, y: 0.2f64, z: 0.0f64 }, stack, 0i32)
+        }
+    }
+}

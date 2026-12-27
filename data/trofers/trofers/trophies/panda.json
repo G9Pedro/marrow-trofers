@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#E4E4E4",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.panda.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:panda",
+    "tag": {
+      "MainGene": "playful"
+    }
+  },
+  "name": {
+    "color": "#E4E4E4",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.panda"
+      }
+    ]
+  }
+}

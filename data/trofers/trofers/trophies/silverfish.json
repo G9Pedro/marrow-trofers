@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#778C99",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.silverfish.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:silverfish"
+  },
+  "name": {
+    "color": "#778C99",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.silverfish"
+      }
+    ]
+  }
+}

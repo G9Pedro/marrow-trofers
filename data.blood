@@ -1,0 +1,426 @@
+namespace trofers
+
+// The trophies and the mob drops, read from every data pack in upstream's folders and format.
+
+priv const MAX_FILES: u64 = 4096u64
+priv const MAX_FILE_BYTES: u64 = 65536u64
+priv const MAX_LISTING: u64 = 524288u64
+
+/// One trophy of a data pack.
+pub struct Trophy {
+    pub id: str
+    /// The name as a text component, or empty.
+    pub name: str
+    /// What the list of trophies shows: a translation key or a plain text, and the key put into it.
+    pub label: str
+    pub label_arg: str
+    /// Tooltip lines as text components.
+    pub tooltip: Vec<str>
+    pub show: u8
+    /// Entity type or item.
+    pub shown: u64
+    /// Components of the shown item, or empty.
+    pub components: str
+    pub offset: [f32; 3]
+    pub rotation: [f32; 3]
+    pub scale: f32
+    pub anim: u8
+    pub speed: f32
+    pub base: u32
+    pub accent: u32
+    pub sound: u64
+    pub volume: f32
+    pub pitch: f32
+    pub loot: u64
+    pub effect: u64
+    pub amplifier: u8
+    pub duration: i32
+    pub ambient: bool
+    pub particles: bool
+    pub icon: bool
+    pub cooldown: u32
+    pub hidden: bool
+}
+
+/// One mob or advancement that can give one trophy.
+@derive(Copy)
+pub struct Drop {
+    /// Entity type, or advancement id.
+    pub source: u64
+    pub trophy: u64
+    /// Item hash of the trophy base.
+    pub base: u64
+    /// The file asks for a killing player and for the chance option.
+    pub by_player: bool
+    pub by_chance: bool
+    /// The file asks for the advancement drops option.
+    pub by_option: bool
+    /// The mob's own loot table.
+    pub table: u64
+}
+
+/// What the data packs hold.
+pub struct Library {
+    pub trophies: Vec<Trophy>
+    pub drops: Vec<Drop>
+    /// Trophies given for advancements.
+    pub awards: Vec<Drop>
+}
+
+pub fn library_empty() -> Library {
+    Library { trophies: Vec.new<Trophy>(), drops: Vec.new<Drop>(), awards: Vec.new<Drop>() }
+}
+
+/// The place of a trophy id in the library.
+pub fn trophy_index(lib: Library, id: str) -> Option<u64> {
+    for i in 0u64..lib.trophies.len() {
+        if lib.trophies[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn full_id(id: str) -> str {
+    if id.contains(":") { id.clone() } else { "minecraft:$id" }
+}
+
+priv fn child(d: Doc, at: u64, key: str) -> Option<u64> {
+    if d.nodes[at].kind != NODE_OBJECT { return .None }
+    let c: u64 = d.nodes[at].first
+    while c != 0u64 {
+        if d.nodes[c].key == key { return .Some(c) }
+        c = d.nodes[c].next
+    }
+    .None
+}
+
+priv fn text_of(d: Doc, at: u64, key: str) -> str {
+    if child(d, at, key) is .Some(c) && (d.nodes[c].kind == NODE_TEXT || d.nodes[c].kind == NODE_BARE) {
+        return d.nodes[c].text.clone()
+    }
+    ""
+}
+
+priv fn number(d: Doc, c: u64, fallback: f32) -> f32 {
+    if d.nodes[c].kind != NODE_BARE { return fallback }
+    let v: f64 = try { std.num.parse_f64(d.nodes[c].text)? } catch { std.Malformed { .. } => fallback.to_f64() }
+    if !std.f64.is_finite(v) || v > 1000000.0f64 || v < -1000000.0f64 { return fallback }
+    v.to_f32()
+}
+
+priv fn number_of(d: Doc, at: u64, key: str, fallback: f32) -> f32 {
+    if child(d, at, key) is .Some(c) { return number(d, c, fallback) }
+    fallback
+}
+
+priv fn triple(d: Doc, at: u64, key: str) -> [f32; 3] {
+    let out: [f32; 3] = [0.0f32; 3]
+    if child(d, at, key) is .Some(list) && d.nodes[list].kind == NODE_ARRAY {
+        let c: u64 = d.nodes[list].first
+        for i in 0u64..3u64 {
+            if c == 0u64 { break }
+            out[i] = number(d, c, 0.0f32)
+            c = d.nodes[c].next
+        }
+    }
+    out
+}
+
+// `"#RRGGBB"` or a list of three numbers, as upstream.
+priv fn color(d: Doc, at: u64, key: str) -> u32 {
+    let .Some(c) = child(d, at, key) else { return 0xFFFFFFu32 }
+    if d.nodes[c].kind == NODE_ARRAY {
+        let rgb: [f32; 3] = triple(d, at, key)
+        let out: u32 = 0u32
+        for i in 0u64..3u64 {
+            out = (out << 8u32) | std.f32.clamp(rgb[i], 0.0f32, 255.0f32).to_u32()
+        }
+        return out
+    }
+    let s: str = d.nodes[c].text.clone()
+    if s.len() != 7u64 { return 0xFFFFFFu32 }
+    let out: u32 = 0u32
+    for i in 1u64..7u64 {
+        let h: u8 = s.byte(i)
+        let digit: u8 = if h >= '0' && h <= '9' { h - '0' } else if h >= 'a' && h <= 'f' { h - 'a' + 10u8 } else if h >= 'A' && h <= 'F' { h - 'A' + 10u8 } else { return 0xFFFFFFu32 }
+        out = out * 16u32 + digit.to_u32()
+    }
+    out
+}
+
+/// A string in quotes, fit for JSON and SNBT.
+pub fn quoted(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte('"')
+    for i in 0u64..s.len() {
+        let c: u8 = s.byte(i)
+        if c == '"' || c == '\\' {
+            out.push_byte('\\')
+        }
+        if c == '\n' {
+            out.push_byte('\\')
+            out.push_byte('n')
+        } else if c >= 0x20u8 {
+            out.push_byte(c)
+        }
+    }
+    out.push_byte('"')
+    out.to_str() catch { std.Malformed { .. } => "\"\"" }
+}
+
+// One node written out again, to hand a text component to the game.
+priv fn write(d: Doc, at: u64, mut out: str) {
+    let kind: u8 = d.nodes[at].kind
+    if kind == NODE_TEXT {
+        out.push(quoted(d.nodes[at].text))
+    } else if kind == NODE_BARE {
+        out.push(d.nodes[at].text)
+    } else {
+        out.push(if kind == NODE_OBJECT { "{" } else { "[" })
+        let c: u64 = d.nodes[at].first
+        while c != 0u64 {
+            if c != d.nodes[at].first { out.push(",") }
+            if kind == NODE_OBJECT {
+                out.push(quoted(d.nodes[c].key))
+                out.push(":")
+            }
+            write(d, c, mut out)
+            c = d.nodes[c].next
+        }
+        out.push(if kind == NODE_OBJECT { "}" } else { "]" })
+    }
+}
+
+priv fn written(d: Doc, at: u64) -> str {
+    let out: str = ""
+    write(d, at, mut out)
+    out
+}
+
+/// Reads one trophy file. Every field is optional.
+pub fn parse_trophy(id: str, body: str) -> Option<Trophy> {
+    let d: Doc = parse_json(body)
+    if !d.error.is_empty() || d.nodes.len() == 0u64 || d.nodes[0u64].kind != NODE_OBJECT { return .None }
+    let t: Trophy = Trophy {
+        id: id.clone(), name: "", label: id.clone(), label_arg: "", tooltip: Vec.new<str>(), show: SHOW_NOTHING,
+        shown: 0u64, components: "", offset: [0.0f32; 3], rotation: [0.0f32; 3], scale: 1.0f32, anim: ANIM_FIXED,
+        speed: 1.0f32, base: 0xFFFFFFu32, accent: 0xFFFFFFu32, sound: 0u64, volume: 1.0f32, pitch: 1.0f32,
+        loot: 0u64, effect: 0u64, amplifier: 0u8, duration: 0i32, ambient: false, particles: true, icon: true, cooldown: 0u32,
+        hidden: text_of(d, 0u64, "is_hidden") == "true"
+    }
+    if child(d, 0u64, "name") is .Some(n) {
+        t.name = written(d, n)
+        if d.nodes[n].kind == NODE_TEXT {
+            t.label = d.nodes[n].text.clone()
+        } else {
+            let key: str = text_of(d, n, "translate")
+            let plain: str = text_of(d, n, "text")
+            if !key.is_empty() { t.label = move key } else if !plain.is_empty() { t.label = move plain }
+            if child(d, n, "with") is .Some(w) && d.nodes[w].kind == NODE_ARRAY && d.nodes[w].first != 0u64 {
+                t.label_arg = text_of(d, d.nodes[w].first, "translate")
+            }
+        }
+    }
+    if child(d, 0u64, "tooltip") is .Some(tip) {
+        if d.nodes[tip].kind == NODE_ARRAY {
+            let c: u64 = d.nodes[tip].first
+            while c != 0u64 && t.tooltip.len() < 32u64 {
+                t.tooltip.push(written(d, c))
+                c = d.nodes[c].next
+            }
+        } else {
+            t.tooltip.push(written(d, tip))
+        }
+    }
+    if child(d, 0u64, "entity") is .Some(e) {
+        let type_id: str = text_of(d, e, "id")
+        if !type_id.is_empty() {
+            t.show = SHOW_ENTITY
+            t.shown = content.id_hash_full(full_id(type_id))
+        }
+    }
+    if child(d, 0u64, "item") is .Some(it) {
+        let item: str = text_of(d, it, "id")
+        if !item.is_empty() && full_id(item) != "minecraft:air" {
+            t.show = SHOW_ITEM
+            t.shown = content.id_hash_full(full_id(item))
+            if child(d, it, "components") is .Some(c) { t.components = written(d, c) }
+        }
+    }
+    if child(d, 0u64, "display") is .Some(at) {
+        t.offset = triple(d, at, "offset")
+        t.rotation = triple(d, at, "rotation")
+        // Upstream makes a scale that is left out 0 here, so nothing shows; its own notes say 1.
+        t.scale = std.f32.clamp(number_of(d, at, "scale", 1.0f32), 0.0f32, 64.0f32)
+    }
+    if child(d, 0u64, "animation") is .Some(at) {
+        let kind: str = text_of(d, at, "type")
+        t.anim = if kind == "spinning" { ANIM_SPINNING } else if kind == "tumbling" { ANIM_TUMBLING } else { ANIM_FIXED }
+        t.speed = number_of(d, at, "speed", 1.0f32)
+    }
+    if child(d, 0u64, "colors") is .Some(at) {
+        t.base = color(d, at, "base")
+        t.accent = color(d, at, "accent")
+    }
+    if child(d, 0u64, "effects") is .Some(at) {
+        if child(d, at, "sound") is .Some(s) && !text_of(d, s, "id").is_empty() {
+            t.sound = content.id_hash_full(full_id(text_of(d, s, "id")))
+            t.volume = number_of(d, s, "volume", 1.0f32)
+            t.pitch = number_of(d, s, "pitch", 1.0f32)
+        }
+        if child(d, at, "rewards") is .Some(r) {
+            let table: str = text_of(d, r, "loot_table")
+            if !table.is_empty() { t.loot = content.id_hash_full(full_id(table)) }
+            t.cooldown = std.f32.clamp(number_of(d, r, "cooldown", 0.0f32), 0.0f32, 1000000.0f32).to_u32()
+            if child(d, r, "mob_effect") is .Some(m) {
+                let effect: str = text_of(d, m, "id")
+                let ticks: f32 = number_of(d, m, "duration", 0.0f32)
+                if !effect.is_empty() && ticks >= 1.0f32 {
+                    t.effect = content.id_hash_full(full_id(effect))
+                    t.duration = ticks.to_i32()
+                    t.amplifier = std.f32.clamp(number_of(d, m, "amplifier", 0.0f32), 0.0f32, 127.0f32).to_u8()
+                    t.ambient = text_of(d, m, "ambient") == "true"
+                    t.particles = text_of(d, m, "show_particles") != "false"
+                    t.icon = text_of(d, m, "show_icon") != "false"
+                }
+            }
+        }
+    }
+    .Some(move t)
+}
+
+/// Adds the drops of one `entity_drops` file. A file with a condition that is not known here is left
+/// out whole, so nothing drops more often than its author meant.
+pub fn parse_drops(mut lib: Library, body: str) -> bool { parse_file(mut lib, body, false) }
+
+/// The same for one `advancement_drops` file.
+pub fn parse_awards(mut lib: Library, body: str) -> bool { parse_file(mut lib, body, true) }
+
+priv fn parse_file(mut lib: Library, body: str, award: bool) -> bool {
+    let d: Doc = parse_json(body)
+    if !d.error.is_empty() || d.nodes.len() == 0u64 || d.nodes[0u64].kind != NODE_OBJECT { return false }
+    let base: str = text_of(d, 0u64, "trophy_base")
+    let base_hash: u64 = content.id_hash_full(full_id(base))
+    if base_of(base_hash).is_none() { return false }
+    let by_player: bool = false
+    let by_chance: bool = false
+    let by_option: bool = false
+    // Upstream requires the list. Read as empty, a mistyped one would drop on every death.
+    let .Some(list) = child(d, 0u64, "conditions") else { return false }
+    if d.nodes[list].kind != NODE_ARRAY { return false }
+    let c: u64 = d.nodes[list].first
+    while c != 0u64 {
+        let name: str = if d.nodes[c].kind == NODE_TEXT { d.nodes[c].text.clone() } else { text_of(d, c, "condition") }
+        if name == "minecraft:killed_by_player" && !award { by_player = true }
+        else if name == "trofers:random_trophy_chance" { by_chance = true }
+        else if name == "trofers:advancement_drops_enabled" && award { by_option = true }
+        else { return false }
+        c = d.nodes[c].next
+    }
+    let .Some(map) = child(d, 0u64, "trophies") else { return false }
+    let c: u64 = d.nodes[map].first
+    while c != 0u64 {
+        if trophy_index(lib, full_id(d.nodes[c].text)) is .Some(i) {
+            let source: str = full_id(d.nodes[c].key)
+            let table: str = source.replace(":", ":entities/")
+            let one: Drop = Drop {
+                source: content.id_hash_full(source), trophy: i, base: base_hash, by_player, by_chance, by_option,
+                table: content.id_hash_full(table)
+            }
+            if award { lib.awards.push(one) } else { lib.drops.push(one) }
+        }
+        c = d.nodes[c].next
+    }
+    true
+}
+
+// The top layer of every file under `dir`, as (id without folder and ending, text).
+priv fn files(dir: str) -> Vec<(str, str)> needs { marrow.Data } {
+    let out: Vec<(str, str)> = Vec.new<(str, str)>()
+    let none: [u8; 0] = []
+    let size: i64 = marrow.Data.list_data_resources(marrow.DATA_DOMAIN_SERVER, dir, ".json", mut none)
+    if size <= 0i64 || size.to_u64() > MAX_LISTING { return move out }
+    let listing: Vec<u8> = Vec.filled<u8>(size.to_u64(), 0u8)
+    if marrow.Data.list_data_resources(marrow.DATA_DOMAIN_SERVER, dir, ".json", mut listing.view_of_mut()) != size { return move out }
+    let text: str = std.text.from_utf8_lossy(listing.view_of())
+    for line in text.lines() {
+        let cells: Vec<str> = line.split("\t")
+        if cells.len() != 2u64 || out.len() >= MAX_FILES { continue }
+        let file: str = cells[0u64].clone()
+        let layers: u32 = try { std.num.parse_u64(cells[1u64])?.to_u32() } catch { std.Malformed { .. } => 0u32, std.Overflow { .. } => 0u32 }
+        let parts: Vec<str> = file.split(":")
+        if parts.len() != 2u64 || layers == 0u32 || parts[1u64].len() < dir.len() + 7u64 { continue }
+        let got: i64 = marrow.Data.read_data_resource(marrow.DATA_DOMAIN_SERVER, file, layers - 1u32, mut none)
+        if got <= 0i64 || got.to_u64() > MAX_FILE_BYTES { continue }
+        let body: Vec<u8> = Vec.filled<u8>(got.to_u64(), 0u8)
+        if marrow.Data.read_data_resource(marrow.DATA_DOMAIN_SERVER, file, layers - 1u32, mut body.view_of_mut()) != got { continue }
+        let path: str = parts[1u64][dir.len() + 1u64..parts[1u64].len() - 5u64].clone()
+        out.push(("${parts[0u64]}:$path", std.text.from_utf8_lossy(body.view_of())))
+    }
+    move out
+}
+
+/// Reads all trophies and drops.
+pub fn read_library() -> Library needs { marrow.Data, marrow.Core } {
+    let lib: Library = library_empty()
+    let trophies: Vec<(str, str)> = files("trofers/trophies")
+    for i in 0u64..trophies.len() {
+        let (id, body) = (trophies[i].0.clone(), trophies[i].1.clone())
+        if parse_trophy(id, body) is .Some(t) {
+            lib.trophies.push(move t)
+        } else {
+            marrow.Core.log(marrow.LogLevel.Warn, "trofers: trophy $id cannot be read")
+        }
+    }
+    let drops: Vec<(str, str)> = files("trofers/entity_drops")
+    for i in 0u64..drops.len() {
+        if !parse_drops(mut lib, drops[i].1) {
+            marrow.Core.log(marrow.LogLevel.Warn, "trofers: entity drops ${drops[i].0} are left out: bad file, base or condition")
+        }
+    }
+    let awards: Vec<(str, str)> = files("trofers/advancement_drops")
+    for i in 0u64..awards.len() {
+        if !parse_awards(mut lib, awards[i].1) {
+            marrow.Core.log(marrow.LogLevel.Warn, "trofers: advancement drops ${awards[i].0} are left out: bad file, base or condition")
+        }
+    }
+    move lib
+}
+
+/// The components of the trophy item as SNBT: the id, and the name, colours and tooltip the game
+/// shows without knowing the mod.
+pub fn item_snbt(t: Trophy) -> str {
+    let out: str = "{\"minecraft:custom_data\":{trofers_trophy:${quoted(t.id)}}"
+    if !t.name.is_empty() {
+        out.push(",\"minecraft:item_name\":")
+        out.push(t.name)
+    }
+    out.push(",\"minecraft:custom_model_data\":{colors:[${t.base},${t.accent}]}")
+    if t.tooltip.len() > 0u64 {
+        out.push(",\"minecraft:lore\":[")
+        for i in 0u64..t.tooltip.len() {
+            if i > 0u64 { out.push(",") }
+            // Lore is slanted and purple unless told otherwise; upstream's lines are not.
+            out.push("{\"text\":\"\",\"italic\":false,\"color\":\"white\",\"extra\":[${t.tooltip[i]}]}")
+        }
+        out.push("]")
+    }
+    out.push("}")
+    out
+}
+
+/// The trophy id in the SNBT of an item's components, or empty.
+pub fn id_in_snbt(snbt: str) -> str {
+    let key: str = "trofers_trophy"
+    let at: u64 = try { snbt.find(key)? } catch { std.NotFound { .. } => return "" }
+    let i: u64 = at + key.len()
+    // The key may be in quotes; the value always is.
+    if i < snbt.len() && (snbt.byte(i) == '"' || snbt.byte(i) == '\'') { i += 1u64 }
+    while i < snbt.len() && (snbt.byte(i) == ':' || snbt.byte(i) == ' ') { i += 1u64 }
+    if i >= snbt.len() || (snbt.byte(i) != '"' && snbt.byte(i) != '\'') { return "" }
+    let quote: u8 = snbt.byte(i)
+    i += 1u64
+    let start: u64 = i
+    while i < snbt.len() && snbt.byte(i) != quote { i += 1u64 }
+    if i >= snbt.len() { return "" }
+    snbt[start..i].clone()
+}

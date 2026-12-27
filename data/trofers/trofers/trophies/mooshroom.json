@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#A41012",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.cow.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:mooshroom"
+  },
+  "name": {
+    "color": "#A41012",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.mooshroom"
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "accent": "#926633",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.horse.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:horse",
+    "tag": {
+      "Variant": 257
+    }
+  },
+  "name": {
+    "color": "#926633",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.horse"
+      }
+    ]
+  }
+}

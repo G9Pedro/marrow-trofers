@@ -1,0 +1,35 @@
+{
+  "colors": {
+    "accent": "#929C9C",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.pillager.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:pillager",
+    "tag": {
+      "HandItems": [
+        {
+          "count": 1,
+          "id": "minecraft:crossbow"
+        },
+        {}
+      ]
+    }
+  },
+  "name": {
+    "color": "#929C9C",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.pillager"
+      }
+    ]
+  }
+}

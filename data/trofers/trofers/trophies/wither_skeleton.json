@@ -1,0 +1,35 @@
+{
+  "colors": {
+    "accent": "#626565",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.wither_skeleton.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:wither_skeleton",
+    "tag": {
+      "HandItems": [
+        {
+          "count": 1,
+          "id": "minecraft:stone_sword"
+        },
+        {}
+      ]
+    }
+  },
+  "name": {
+    "color": "#626565",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.wither_skeleton"
+      }
+    ]
+  }
+}

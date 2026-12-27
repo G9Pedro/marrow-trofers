@@ -1,0 +1,35 @@
+{
+  "colors": {
+    "accent": "#E59796",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.zombified_piglin.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:zombified_piglin",
+    "tag": {
+      "HandItems": [
+        {
+          "count": 1,
+          "id": "minecraft:golden_sword"
+        },
+        {}
+      ]
+    }
+  },
+  "name": {
+    "color": "#E59796",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.zombified_piglin"
+      }
+    ]
+  }
+}

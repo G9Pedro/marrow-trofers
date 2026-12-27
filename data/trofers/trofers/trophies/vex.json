@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#89A0B6",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.vex.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:vex"
+  },
+  "name": {
+    "color": "#89A0B6",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.vex"
+      }
+    ]
+  }
+}

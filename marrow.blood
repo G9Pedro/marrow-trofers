@@ -1,0 +1,21 @@
+// Unofficial Marrow port of Trofers (MIT), https://github.com/ochotonida/trofers.
+// Not made by, endorsed by, or affiliated with the upstream author.
+Mod {
+    id: "trofers"
+    name: "Trofers (Unofficial Marrow Port)"
+    version: "0.0.1"
+    description: "Trophies that mobs drop by a small chance. Put them on show, and click some of them for a small reward. Unofficial Marrow port of Trofers."
+    side: .Both
+    sdk: "^0.3.18"
+    mc: ["26.4.1"]
+    license: "MIT"
+    authors: ["G9Pedro", "ochotonida (upstream)"]
+    repo: "https://github.com/G9Pedro/marrow-trofers"
+    homepage: "https://github.com/G9Pedro/marrow-trofers"
+    issues: "https://github.com/G9Pedro/marrow-trofers/issues"
+    icon: "assets/trofers/icon.png"
+    caps: [.WorldRead, .WorldWrite, .Save, .Net, .Render, .Assets, .Hud, .Input]
+    hooks: [.Init, .ConfigReload, .BlockPlace, .BlockBreakCommitted, .BlockInteract, .LootModify, .ServerTick, .WorldLoad, .WorldSave, .PlayerJoin, .NetC2s, .NetS2c, .WorldRenderInstanced, .Hud2d, .Advancement, .Shutdown]
+    has_config_screen: true
+    deps: []
+}

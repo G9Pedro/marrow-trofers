@@ -1,0 +1,30 @@
+{
+  "colors": {
+    "accent": "#68FFFF",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "cooldown": 9600,
+      "loot_table": "trofers:trophies/allay"
+    },
+    "sound": {
+      "id": "minecraft:entity.allay.item_given"
+    }
+  },
+  "entity": {
+    "id": "minecraft:allay"
+  },
+  "name": {
+    "color": "#68FFFF",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.allay"
+      }
+    ]
+  }
+}

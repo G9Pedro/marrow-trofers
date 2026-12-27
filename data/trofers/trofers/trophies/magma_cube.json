@@ -1,0 +1,33 @@
+{
+  "colors": {
+    "accent": "#FF4600",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "cooldown": 9600,
+      "loot_table": "trofers:trophies/magma_cube"
+    },
+    "sound": {
+      "id": "minecraft:entity.magma_cube.squish"
+    }
+  },
+  "entity": {
+    "id": "minecraft:magma_cube",
+    "tag": {
+      "Size": 1
+    }
+  },
+  "name": {
+    "color": "#FF4600",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.magma_cube"
+      }
+    ]
+  }
+}

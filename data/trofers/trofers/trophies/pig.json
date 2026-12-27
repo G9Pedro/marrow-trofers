@@ -1,0 +1,34 @@
+{
+  "colors": {
+    "accent": "#F1A3A4",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.pig.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:pig",
+    "tag": {
+      "UUID": [
+        0,
+        2,
+        0,
+        0
+      ]
+    }
+  },
+  "name": {
+    "color": "#F1A3A4",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.pig"
+      }
+    ]
+  }
+}

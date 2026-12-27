@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#48B23A",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.creeper.primed"
+    }
+  },
+  "entity": {
+    "id": "minecraft:creeper"
+  },
+  "name": {
+    "color": "#48B23A",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.creeper"
+      }
+    ]
+  }
+}

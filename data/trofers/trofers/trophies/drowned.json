@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#56847E",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.drowned.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:drowned"
+  },
+  "name": {
+    "color": "#56847E",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.drowned"
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "colors": {
+    "accent": "#BF886D",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.villager.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:villager",
+    "tag": {
+      "VillagerData": {
+        "type": "minecraft:plains",
+        "level": 1,
+        "profession": "minecraft:weaponsmith"
+      }
+    }
+  },
+  "name": {
+    "color": "#BF886D",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.villager"
+      }
+    ]
+  }
+}

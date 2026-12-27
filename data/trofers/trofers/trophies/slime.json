@@ -1,0 +1,33 @@
+{
+  "colors": {
+    "accent": "#77C264",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "cooldown": 9600,
+      "loot_table": "trofers:trophies/slime"
+    },
+    "sound": {
+      "id": "minecraft:entity.slime.squish"
+    }
+  },
+  "entity": {
+    "id": "minecraft:slime",
+    "tag": {
+      "Size": 1
+    }
+  },
+  "name": {
+    "color": "#77C264",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.slime"
+      }
+    ]
+  }
+}

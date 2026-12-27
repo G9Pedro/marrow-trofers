@@ -1,0 +1,34 @@
+{
+  "colors": {
+    "accent": "#6C5234",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.cow.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:cow",
+    "tag": {
+      "UUID": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "name": {
+    "color": "#6C5234",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.cow"
+      }
+    ]
+  }
+}

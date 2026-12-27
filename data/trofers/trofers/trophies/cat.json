@@ -1,0 +1,30 @@
+{
+  "colors": {
+    "accent": "#CCCCCC",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.cat.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:cat",
+    "tag": {
+      "Sitting": 1,
+      "variant": "minecraft:black"
+    }
+  },
+  "name": {
+    "color": "#CCCCCC",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.cat"
+      }
+    ]
+  }
+}

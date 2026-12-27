@@ -1,0 +1,26 @@
+{
+  "colors": {
+    "accent": "#E59796",
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.zoglin.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:zoglin"
+  },
+  "name": {
+    "color": "#E59796",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.zoglin"
+      }
+    ]
+  }
+}

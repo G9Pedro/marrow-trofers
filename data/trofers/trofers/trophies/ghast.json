@@ -1,0 +1,31 @@
+{
+  "colors": {
+    "accent": "#F0F0F0",
+    "base": "#606060"
+  },
+  "display": {
+    "offset": [
+      0,
+      5,
+      0
+    ],
+    "scale": 0.075
+  },
+  "effects": {
+    "sound": {
+      "id": "minecraft:entity.ghast.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:ghast"
+  },
+  "name": {
+    "color": "#F0F0F0",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.ghast"
+      }
+    ]
+  }
+}

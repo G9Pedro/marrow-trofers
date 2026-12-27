@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "base": "#606060"
+  },
+  "display": {
+    "scale": 0.25
+  },
+  "effects": {
+    "rewards": {
+      "cooldown": 9600,
+      "loot_table": "trofers:trophies/chicken"
+    },
+    "sound": {
+      "id": "minecraft:entity.chicken.ambient"
+    }
+  },
+  "entity": {
+    "id": "minecraft:chicken"
+  },
+  "name": {
+    "color": "#FFFFFF",
+    "translate": "trophy.trofers.composed",
+    "with": [
+      {
+        "translate": "entity.minecraft.chicken"
+      }
+    ]
+  }
+}
